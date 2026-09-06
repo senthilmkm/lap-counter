@@ -15,11 +15,11 @@
       "show": true
     },
     "freeTier": {
-      "message": "Unlock Orbit Pro to access Ghost Pacer against your PR, Strava Cloud Auto-Sync, and unlimited laps!",
+      "message": "Unlock Orbit Pro to access Ghost Pacer against your PR, GPX/FIT exports, and unlimited laps!",
       "show": true
     },
     "premiumMonthly": {
-      "message": "Thank you for supporting us on the Monthly plan! Ghost Pacer & Strava Sync are now active.",
+      "message": "Thank you for supporting us on the Monthly plan! Ghost Pacer & Pro features are now active.",
       "show": false
     },
     "premiumAnnual": {

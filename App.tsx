@@ -1192,14 +1192,22 @@ export default function App() {
                   
                   {pricingConfig.announcements.freeTier.show && (
                     <View style={styles.tierAnnouncementBanner}>
-                      <Text style={styles.tierAnnouncementText}>🎁 {pricingConfig.announcements.freeTier.message}</Text>
+                      <Text style={styles.tierAnnouncementText}>
+                        🎁 {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION
+                          ? 'Unlock Orbit Pro to access Ghost Pacer against your PR, Strava Cloud Auto-Sync, and unlimited laps!'
+                          : pricingConfig.announcements.freeTier.message}
+                      </Text>
                     </View>
                   )}
 
                   <View style={styles.benefitsList}>
                     <Text style={styles.benefitItem}>👻 **Ghost Pacer (PR Ghosting)**: Race your historical best lap with live in-ear audio cues (*"1.4s ahead of PR"*).</Text>
                     <Text style={styles.benefitItem}>📈 **Negative Split Strategy**: Progressive pacing to build endurance and speed.</Text>
-                    <Text style={styles.benefitItem}>☁️ **Strava Cloud Auto-Sync**: Hands-free automatic upload to Strava + GPX/FIT exports.</Text>
+                    {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION ? (
+                      <Text style={styles.benefitItem}>☁️ **Strava Cloud Auto-Sync**: Hands-free automatic upload to Strava + GPX/FIT exports.</Text>
+                    ) : (
+                      <Text style={styles.benefitItem}>📁 **GPX & FIT Data Exports**: Export detailed workout tracks compatible with Garmin, Apple Health, and external apps.</Text>
+                    )}
                     <Text style={styles.benefitItem}>⭐ **Unlimited Laps**: Remove the 5-lap limit on indoor and outdoor workouts.</Text>
                     <Text style={styles.benefitItem}>⭐ **Advanced Biometrics Analytics**: Cadence consistency, stride estimation, and relative drift graphs.</Text>
                     <Text style={styles.benefitItem}>⭐ **Background Session Tracking**: Count laps seamlessly while screen is turned off.</Text>
