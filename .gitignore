@@ -24,3 +24,6 @@ yarn-error.*
 
 *.tsbuildinfo
 expo-env.d.ts
+
+# Local strategy documentation
+docs/FREE_TIER_MONETIZATION_STRATEGIES.md
