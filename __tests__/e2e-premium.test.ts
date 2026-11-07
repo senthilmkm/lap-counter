@@ -20,7 +20,7 @@ describe('E2E Premium and Subscription Features', () => {
       await result.current.start({ mode: 'outdoor', isPremium: false, gpsModePremiumGated: true });
     });
 
-    expect(result.current.error?.message).toMatch(/requires a Premium subscription/i);
+    expect(result.current.error?.message).toMatch(/requires an Orbit Pro subscription/i);
     expect(result.current.state.phase).toBe('idle');
   });
 

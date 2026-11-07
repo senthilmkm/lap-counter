@@ -15,11 +15,11 @@
       "show": true
     },
     "freeTier": {
-      "message": "Unlock Orbit Pro to access Ghost Pacer against your PR, GPX/FIT exports, and unlimited laps!",
+      "message": "Start your 7-Day Free Trial of Orbit Pro for live audio pacing, GPX/CSV exports, and unlimited laps!",
       "show": true
     },
     "premiumMonthly": {
-      "message": "Thank you for supporting us on the Monthly plan! Ghost Pacer & Pro features are now active.",
+      "message": "Thank you for supporting us on the Monthly plan! Ghost Pacer & Orbit Pro features are now active.",
       "show": false
     },
     "premiumAnnual": {
@@ -33,14 +33,18 @@
       "productId": "orbit_pro_monthly",
       "priceLabel": "$4.99/mo",
       "priceValue": 4.99,
-      "savePercentageLabel": ""
+      "savePercentageLabel": "",
+      "trialLabel": "Try Monthly (7 Days Free)",
+      "trialSubtext": "7 days free, then $4.99/month. Cancel anytime."
     },
     "annual": {
       "enabled": true,
       "productId": "orbit_pro_yearly",
       "priceLabel": "$29.99/yr",
       "priceValue": 29.99,
-      "savePercentageLabel": "Save 50%!"
+      "savePercentageLabel": "Save 50%!",
+      "trialLabel": "Start 7-Day Free Trial",
+      "trialSubtext": "7 days free, then $29.99/yr ($2.50/mo). Cancel anytime."
     }
   }
 }

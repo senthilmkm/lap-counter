@@ -26,6 +26,7 @@ import { useLapCounter, LapMode } from './src/state/useLapCounter';
 import type { DetectorState } from './src/logic/lapDetector';
 import { OutdoorDetectorState, GeoPoint, haversineDistance } from './src/logic/outdoorLapDetector';
 import { useSubscription } from './src/state/useSubscription';
+import { getPackagePricingDetails } from './src/services/billing';
 import { exportWorkoutFile, generateGPX, generateCSV, ExporterLap } from './src/services/exporter';
 import { saveWorkout, getWorkouts, getWorkoutPath, DBWorkout, getSettingSync, saveSettingSync, deleteWorkout } from './src/services/database';
 import WorkoutMap from './src/components/WorkoutMap';
@@ -152,6 +153,31 @@ export default function App() {
   };
 
   const [pricingConfig, setPricingConfig] = useState(localPricingConfig);
+
+  const annualPkg = sub.packages.find(p => {
+    const pId = p.identifier?.toLowerCase() || '';
+    const pType = p.packageType?.toString() || '';
+    return pType === 'ANNUAL' || pId.includes('annual') || pId.includes('year');
+  });
+
+  const monthlyPkg = sub.packages.find(p => {
+    const pId = p.identifier?.toLowerCase() || '';
+    const pType = p.packageType?.toString() || '';
+    return pType === 'MONTHLY' || pId.includes('monthly') || pId.includes('month');
+  });
+
+  const annualPricing = getPackagePricingDetails(
+    annualPkg,
+    'annual',
+    pricingConfig.tiers.annual.priceLabel,
+    pricingConfig.tiers.annual.savePercentageLabel
+  );
+
+  const monthlyPricing = getPackagePricingDetails(
+    monthlyPkg,
+    'monthly',
+    pricingConfig.tiers.monthly.priceLabel
+  );
 
   useEffect(() => {
     const loadRemotePricing = async () => {
@@ -1186,50 +1212,114 @@ export default function App() {
             <View style={styles.modalOverlay}>
               <View style={styles.modalContent}>
                 <ScrollView style={styles.modalScrollView} contentContainerStyle={styles.modalScrollViewContent} showsVerticalScrollIndicator={false}>
-                  <Text style={styles.modalEmoji}>👑</Text>
-                  <Text style={styles.modalTitle}>Unlock Orbit Pro</Text>
-                  <Text style={styles.modalSubtitle}>Unlock world-class fitness tracking & coaching features.</Text>
+                  <View style={styles.proBadge}>
+                    <Text style={styles.proBadgeText}>👑 ORBIT PRO</Text>
+                  </View>
+                  <Text style={styles.modalTitle}>Train Smarter. Beat Your Best Lap.</Text>
+                  <Text style={styles.modalSubtitle}>Hands-free in-ear audio coaching, advanced lap analytics, and unlimited training.</Text>
                   
-                  {pricingConfig.announcements.freeTier.show && (
-                    <View style={styles.tierAnnouncementBanner}>
-                      <Text style={styles.tierAnnouncementText}>
-                        🎁 {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION
-                          ? 'Unlock Orbit Pro to access Ghost Pacer against your PR, Strava Cloud Auto-Sync, and unlimited laps!'
-                          : pricingConfig.announcements.freeTier.message}
-                      </Text>
+                  {/* Reassurance Timeline */}
+                  <View style={styles.timelineCard}>
+                    <Text style={styles.timelineHeader}>How your 7-Day Free Trial works:</Text>
+                    
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineDotActive} />
+                      <View style={styles.timelineTextCol}>
+                        <Text style={styles.timelineStepTitle}>Today: Instant Full Access</Text>
+                        <Text style={styles.timelineStepDesc}>Unlock Ghost Pacer in-ear audio, GPX/CSV exports, and unlimited laps ($0.00 due today).</Text>
+                      </View>
                     </View>
-                  )}
-
-                  <View style={styles.benefitsList}>
-                    <Text style={styles.benefitItem}>👻 **Ghost Pacer (PR Ghosting)**: Race your historical best lap with live in-ear audio cues (*"1.4s ahead of PR"*).</Text>
-                    <Text style={styles.benefitItem}>📈 **Negative Split Strategy**: Progressive pacing to build endurance and speed.</Text>
-                    {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION ? (
-                      <Text style={styles.benefitItem}>☁️ **Strava Cloud Auto-Sync**: Hands-free automatic upload to Strava + GPX/FIT exports.</Text>
-                    ) : (
-                      <Text style={styles.benefitItem}>📁 **GPX & FIT Data Exports**: Export detailed workout tracks compatible with Garmin, Apple Health, and external apps.</Text>
-                    )}
-                    <Text style={styles.benefitItem}>⭐ **Unlimited Laps**: Remove the 5-lap limit on indoor and outdoor workouts.</Text>
-                    <Text style={styles.benefitItem}>⭐ **Advanced Biometrics Analytics**: Cadence consistency, stride estimation, and relative drift graphs.</Text>
-                    <Text style={styles.benefitItem}>⭐ **Background Session Tracking**: Count laps seamlessly while screen is turned off.</Text>
+                    
+                    <View style={styles.timelineConnector} />
+                    
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineDot} />
+                      <View style={styles.timelineTextCol}>
+                        <Text style={styles.timelineStepTitle}>Day 5: Friendly Reminder</Text>
+                        <Text style={styles.timelineStepDesc}>Apple sends a reminder notification before your free trial wraps up.</Text>
+                      </View>
+                    </View>
+                    
+                    <View style={styles.timelineConnector} />
+                    
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineDot} />
+                      <View style={styles.timelineTextCol}>
+                        <Text style={styles.timelineStepTitle}>Day 7: Billing Begins (or Cancel Anytime)</Text>
+                        <Text style={styles.timelineStepDesc}>Cancel anytime in Apple ID Subscriptions at least 24h before trial ends if it's not for you.</Text>
+                      </View>
+                    </View>
                   </View>
 
+                  {/* Outcome & Coaching Benefits */}
+                  <View style={styles.benefitsList}>
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>🎧</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>In-Ear Audio Ghost Pacer</Text>
+                        <Text style={styles.benefitItem}>Race against your personal best (PR) with live audio split cues ("1.2s ahead of PR"). Keep your phone pocketed.</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>🏃</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>Unlimited Lap Sessions</Text>
+                        <Text style={styles.benefitItem}>Lift the 5-lap cap. Track 10, 25, or 50+ laps indoors and outdoors for complete endurance workouts.</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>📈</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>Cadence & Stride Biometrics</Text>
+                        <Text style={styles.benefitItem}>Analyze cadence consistency, step frequency, stride estimates, and heading drift over time.</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>📁</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>GPX & CSV Workout Exports</Text>
+                        <Text style={styles.benefitItem}>Export full GPS trails and per-lap telemetry to Garmin Connect, Apple Health, or desktop apps.</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>⚡</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>Negative Split Training</Text>
+                        <Text style={styles.benefitItem}>Progressive pacing strategy to build stamina and speed across your final laps.</Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Primary Annual CTA (Highlighted, Best Value) */}
                   {pricingConfig.tiers.annual.enabled && (
                     <Pressable
                       onPress={() => handlePurchase('annual')}
-                      style={styles.modalBuyBtn}
+                      style={styles.modalBuyBtnAnnual}
                     >
-                      <Text style={styles.modalBuyBtnText}>Subscribe Annual: {pricingConfig.tiers.annual.priceLabel} {pricingConfig.tiers.annual.savePercentageLabel}</Text>
+                      <View style={styles.bestValueBadge}>
+                        <Text style={styles.bestValueText}>BEST VALUE • 7-DAY FREE TRIAL</Text>
+                      </View>
+                      <Text style={styles.modalBuyBtnText}>{annualPricing.title}</Text>
+                      <Text style={styles.modalBuyBtnSubtext}>{annualPricing.subtext}</Text>
                     </Pressable>
                   )}
                   
+                  {/* Secondary Monthly CTA */}
                   {pricingConfig.tiers.monthly.enabled && (
                     <Pressable
                       onPress={() => handlePurchase('monthly')}
-                      style={[styles.modalBuyBtn, { backgroundColor: '#3b82f6', marginTop: 8 }]}
+                      style={styles.modalBuyBtnMonthly}
                     >
-                      <Text style={styles.modalBuyBtnText}>Subscribe Monthly: {pricingConfig.tiers.monthly.priceLabel}</Text>
+                      <Text style={styles.modalBuyBtnMonthlyText}>{monthlyPricing.title}</Text>
+                      <Text style={styles.modalBuyBtnMonthlySubtext}>{monthlyPricing.subtext}</Text>
                     </Pressable>
                   )}
+
+                  <Text style={styles.cancelGuaranteeText}>🛡️ Zero risk. Cancel anytime in Apple Settings before Day 7.</Text>
 
                   <View style={styles.modalRowButtons}>
                     <Pressable
@@ -1247,7 +1337,7 @@ export default function App() {
                       <Text style={styles.modalRestoreBtnText}>Restore Purchases</Text>
                     </Pressable>
                     <Pressable onPress={() => setShowPaywall(false)} style={styles.modalCloseBtn}>
-                      <Text style={styles.modalCloseBtnText}>Close</Text>
+                      <Text style={styles.modalCloseBtnText}>Not Now</Text>
                     </Pressable>
                   </View>
 
@@ -1258,7 +1348,7 @@ export default function App() {
                     </Pressable>
                     <Text style={styles.modalFooterLinkDivider}>•</Text>
                     <Pressable onPress={() => Linking.openURL('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>
-                      <Text style={styles.modalFooterLinkText}>Terms of Use</Text>
+                      <Text style={styles.modalFooterLinkText}>Terms of Use (EULA)</Text>
                     </Pressable>
                   </View>
                 </ScrollView>
@@ -1462,7 +1552,7 @@ export default function App() {
                         }}
                         style={[styles.completedPaywallBtn, { marginTop: 12, width: '100%' }]}
                       >
-                        <Text style={styles.completedPaywallText}>👑 Upgrade to Export GPX/CSV</Text>
+                        <Text style={styles.completedPaywallText}>👑 Upgrade to Orbit Pro for GPX/CSV Exports</Text>
                       </Pressable>
                     )}
 
@@ -2323,8 +2413,8 @@ function SettingsScreen(props: {
   onOpenStravaModal: () => void;
 }) {
   const appVersion = '1.0.1';
-  const subLabel = props.subTier === 'annual' ? '👑 Annual Premium'
-    : props.subTier === 'monthly' ? '⭐ Monthly Premium'
+  const subLabel = props.subTier === 'annual' ? '👑 Orbit Pro (Annual)'
+    : props.subTier === 'monthly' ? '⭐ Orbit Pro (Monthly)'
     : '🆓 Free Tier';
 
   return (
@@ -2495,7 +2585,7 @@ function SettingsScreen(props: {
         </View>
         {!props.isPremium && (
           <Pressable onPress={props.onShowPaywall} style={styles.settingsUpgradeBtn}>
-            <Text style={styles.settingsUpgradeBtnText}>👑 Upgrade to Premium</Text>
+            <Text style={styles.settingsUpgradeBtnText}>👑 Upgrade to Orbit Pro</Text>
           </Pressable>
         )}
         {props.isPremium && (
@@ -3645,29 +3735,121 @@ const styles = StyleSheet.create({
     fontSize: 48,
     marginBottom: 8,
   },
+  proBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    borderWidth: 1,
+    borderColor: '#10b981',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  proBadgeText: {
+    color: '#10b981',
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
   modalTitle: {
     color: '#f8fafc',
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '800',
+    textAlign: 'center',
   },
   modalSubtitle: {
     color: '#94a3b8',
-    fontSize: 14,
+    fontSize: 13,
     marginTop: 4,
-    marginBottom: 24,
+    marginBottom: 16,
+    textAlign: 'center',
+    lineHeight: 18,
+    paddingHorizontal: 8,
+  },
+  timelineCard: {
+    alignSelf: 'stretch',
+    backgroundColor: '#090d16',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+  },
+  timelineHeader: {
+    color: '#f1f5f9',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 10,
+  },
+  timelineRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  timelineDotActive: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#10b981',
+    marginTop: 4,
+  },
+  timelineDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#475569',
+    marginTop: 4,
+  },
+  timelineConnector: {
+    width: 2,
+    height: 12,
+    backgroundColor: '#334155',
+    marginLeft: 4,
+    marginVertical: 2,
+  },
+  timelineTextCol: {
+    flex: 1,
+  },
+  timelineStepTitle: {
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  timelineStepDesc: {
+    color: '#94a3b8',
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 2,
   },
   benefitsList: {
     alignSelf: 'stretch',
     backgroundColor: '#030712',
     borderRadius: 16,
     padding: 16,
+    gap: 14,
+    marginBottom: 18,
+  },
+  benefitRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     gap: 12,
-    marginBottom: 24,
+  },
+  benefitIcon: {
+    fontSize: 18,
+    marginTop: 1,
+  },
+  benefitTextCol: {
+    flex: 1,
+  },
+  benefitTitle: {
+    color: '#f8fafc',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 2,
   },
   benefitItem: {
     color: '#cbd5e1',
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 17,
   },
   modalBuyBtn: {
     backgroundColor: '#10b981',
@@ -3676,15 +3858,78 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
+  modalBuyBtnAnnual: {
+    backgroundColor: '#10b981',
+    alignSelf: 'stretch',
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    shadowColor: '#10b981',
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
+    marginBottom: 10,
+  },
+  bestValueBadge: {
+    backgroundColor: '#047857',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginBottom: 4,
+  },
+  bestValueText: {
+    color: '#ecfdf5',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
   modalBuyBtnText: {
     color: '#ffffff',
-    fontWeight: '700',
+    fontWeight: '800',
     fontSize: 16,
+  },
+  modalBuyBtnSubtext: {
+    color: '#d1fae5',
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  modalBuyBtnMonthly: {
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignSelf: 'stretch',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  modalBuyBtnMonthlyText: {
+    color: '#e2e8f0',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  modalBuyBtnMonthlySubtext: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  cancelGuaranteeText: {
+    color: '#94a3b8',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 2,
+    marginBottom: 4,
   },
   modalRowButtons: {
     flexDirection: 'row',
     gap: 16,
-    marginTop: 20,
+    marginTop: 14,
     alignSelf: 'stretch',
   },
   modalRestoreBtn: {
@@ -3711,7 +3956,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 18,
     gap: 8,
     marginBottom: 8,
   },

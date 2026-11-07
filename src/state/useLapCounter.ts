@@ -464,7 +464,7 @@ export function useLapCounter() {
 
       // Subscription check: block Outdoor GPS mode start for Free tier if gated
       if (!isPremium && requestedMode === 'outdoor' && gpsModePremiumGated) {
-        errorRef.current = { message: 'Outdoor GPS mode requires a Premium subscription.' };
+        errorRef.current = { message: 'Outdoor GPS mode requires an Orbit Pro subscription.' };
         startingRef.current = false;
         return;
       }
