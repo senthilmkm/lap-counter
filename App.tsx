@@ -35,6 +35,7 @@ import ShareableLapCard from './src/components/ShareableLapCard';
 import StravaConnectModal from './src/components/StravaConnectModal';
 import { GhostMode, GhostPacerConfig } from './src/logic/ghostPacer';
 import { computeWorkoutAnalytics } from './src/logic/analytics';
+import { getPaywallCopy, OnboardingGoal, PaywallTrigger } from './src/logic/paywallCopy';
 import {
   uploadWorkoutToStrava,
   isStravaAutoSyncEnabled,
@@ -244,6 +245,23 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<'workout' | 'history' | 'analytics' | 'settings'>('workout');
   const [showPaywall, setShowPaywall] = useState(false);
+  const [paywallTrigger, setPaywallTrigger] = useState<PaywallTrigger>('settings');
+  const [selectedPlan, setSelectedPlan] = useState<'annual' | 'monthly'>('annual');
+  const [onboardingGoal, setOnboardingGoal] = useState<OnboardingGoal | null>(() => {
+    const saved = getSettingSync('onboardingGoal', '');
+    if (saved === 'endurance' || saved === 'pace' || saved === 'analytics') return saved;
+    return null;
+  });
+
+  const openPaywall = (trigger: PaywallTrigger) => {
+    setPaywallTrigger(trigger);
+    if (!pricingConfig.tiers.annual.enabled && pricingConfig.tiers.monthly.enabled) {
+      setSelectedPlan('monthly');
+    } else {
+      setSelectedPlan('annual');
+    }
+    setShowPaywall(true);
+  };
   const [selectedGhostMode, setSelectedGhostMode] = useState<GhostMode>('none');
   const [targetLapSeconds, setTargetLapSeconds] = useState<number>(90);
   const [targetLapInput, setTargetLapInput] = useState<string>('90');
@@ -629,19 +647,19 @@ export default function App() {
     
     // Gating check: Restrict target laps to max limits for Free tier users (both indoor and outdoor modes)
     if (!isPremium && pricingConfig.features.paywallEnabled && parsed > pricingConfig.features.maxFreeLaps) {
-      setShowPaywall(true);
+      openPaywall('lap_limit');
       return;
     }
 
     // Gating check: Restrict outdoor mode entirely if gpsModePremiumGated is enabled
     if (!isPremium && pricingConfig.features.paywallEnabled && mode === 'outdoor' && pricingConfig.features.gpsModePremiumGated) {
-      setShowPaywall(true);
+      openPaywall('lap_limit');
       return;
     }
 
     // Gating check: Restrict PR Ghost and Negative Split pacing to Orbit Pro tier
     if (!isPremium && pricingConfig.features.paywallEnabled && (selectedGhostMode === 'pr_ghost' || selectedGhostMode === 'negative_split')) {
-      setShowPaywall(true);
+      openPaywall('ghost_pacer');
       return;
     }
 
@@ -842,6 +860,25 @@ export default function App() {
     }
   };
 
+  const paywallCopy = useMemo(
+    () =>
+      getPaywallCopy(paywallTrigger, {
+        maxFreeLaps: pricingConfig.features.maxFreeLaps,
+        goal: onboardingGoal,
+        completedLaps: state.count,
+      }),
+    [paywallTrigger, pricingConfig.features.maxFreeLaps, onboardingGoal, state.count]
+  );
+
+  const activePlan: 'annual' | 'monthly' =
+    selectedPlan === 'annual' && !pricingConfig.tiers.annual.enabled
+      ? 'monthly'
+      : selectedPlan === 'monthly' && !pricingConfig.tiers.monthly.enabled
+      ? 'annual'
+      : selectedPlan;
+
+  const activePlanPricing = activePlan === 'annual' ? annualPricing : monthlyPricing;
+
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea}>
@@ -863,6 +900,25 @@ export default function App() {
                   <Text style={styles.announcementText}>📢 {pricingConfig.announcements.global.message}</Text>
                 </View>
               )}
+
+              {!isPremium &&
+                pricingConfig.features.paywallEnabled &&
+                pricingConfig.announcements.freeTier?.show && (
+                  <Pressable
+                    onPress={() => openPaywall('banner')}
+                    style={styles.freeTrialBanner}
+                  >
+                    <View style={{ flex: 1, marginRight: 10 }}>
+                      <Text style={styles.freeTrialBannerTitle}>👑 Try Orbit Pro Free for 7 Days</Text>
+                      <Text style={styles.freeTrialBannerSub}>
+                        {pricingConfig.announcements.freeTier.message}
+                      </Text>
+                    </View>
+                    <View style={styles.freeTrialPill}>
+                      <Text style={styles.freeTrialPillText}>Try Free →</Text>
+                    </View>
+                  </Pressable>
+                )}
 
               {subTier === 'monthly' && pricingConfig.announcements.premiumMonthly.show && (
                 <View style={[styles.announcementBanner, { backgroundColor: '#3b82f6' }]}>
@@ -888,7 +944,7 @@ export default function App() {
                   weatherSuggest={weatherSuggest}
                   weatherUnit={weatherUnit}
                   isPremium={isPremium}
-                  onShowPaywall={() => setShowPaywall(true)}
+                  onShowPaywall={() => openPaywall('ghost_pacer')}
                   maxFreeLaps={pricingConfig.features.maxFreeLaps}
                   ghostMode={selectedGhostMode}
                   onGhostModeChange={setSelectedGhostMode}
@@ -944,7 +1000,8 @@ export default function App() {
                   elapsedSeconds={elapsedSeconds}
                   steps={mode === 'indoor' ? (state as DetectorState).steps || 0 : 0}
                   isPremium={isPremium}
-                  onShowPaywall={() => setShowPaywall(true)}
+                  maxFreeLaps={pricingConfig.features.maxFreeLaps}
+                  onShowPaywall={() => openPaywall('post_workout')}
                   onExportCSV={() => {
                     const workoutId = `workout_${sessionStartTs}`;
                     const workout = historyList.find((w) => w.id === workoutId);
@@ -1012,7 +1069,7 @@ export default function App() {
                     const workout = historyList.find((w) => w.id === workoutId);
                     if (workout) {
                       if (!isPremium) {
-                        setShowPaywall(true);
+                        openPaywall('strava');
                         return;
                       }
                       const rawPath = getWorkoutPath(workout.id);
@@ -1020,7 +1077,7 @@ export default function App() {
                       if (res.success) {
                         Alert.alert('Strava Sync', 'Workout successfully uploaded to your Strava feed! 🚴‍♂️');
                       } else if (res.paywallRequired) {
-                        setShowPaywall(true);
+                        openPaywall('strava');
                       } else {
                         Alert.alert('Strava Sync', res.error || 'Failed to upload to Strava.');
                       }
@@ -1082,7 +1139,7 @@ export default function App() {
               )}
 
               {!isPremium && historyList.length > 3 && (
-                <Pressable onPress={() => setShowPaywall(true)} style={styles.historyLockedBanner}>
+                <Pressable onPress={() => openPaywall('history')} style={styles.historyLockedBanner}>
                   <Text style={styles.historyLockedText}>🔒 Unlock Premium to view all {historyList.length} past sessions</Text>
                 </Pressable>
               )}
@@ -1211,7 +1268,7 @@ export default function App() {
                   <Text style={styles.lockDescription}>
                     Unlock session trends, real lap pacing averages, cadence biometrics, and personal best tracking.
                   </Text>
-                  <Pressable onPress={() => setShowPaywall(true)} style={styles.lockUpgradeBtn}>
+                  <Pressable onPress={() => openPaywall('analytics')} style={styles.lockUpgradeBtn}>
                     <Text style={styles.lockUpgradeBtnText}>Unlock Premium</Text>
                   </Pressable>
                 </View>
@@ -1237,7 +1294,7 @@ export default function App() {
               }}
               isPremium={isPremium}
               subTier={subTier}
-              onShowPaywall={() => setShowPaywall(true)}
+              onShowPaywall={() => openPaywall('settings')}
               onManageSubscription={handleManageSubscription}
               onVersionTap={handleVersionTap}
               settingsTapCount={settingsTapCount}
@@ -1256,7 +1313,7 @@ export default function App() {
               stravaAutoSyncActive={stravaSyncActive}
               onStravaAutoSyncToggle={(val) => {
                 if (!isPremium) {
-                  setShowPaywall(true);
+                  openPaywall('strava');
                   return;
                 }
                 if (val && !isStravaConnected()) {
@@ -1268,7 +1325,7 @@ export default function App() {
               }}
               onOpenStravaModal={() => {
                 if (!isPremium) {
-                  setShowPaywall(true);
+                  openPaywall('strava');
                   return;
                 }
                 setShowStravaModal(true);
@@ -1322,19 +1379,32 @@ export default function App() {
           {/* First-time Onboarding Wizard */}
           <OnboardingWizard
             visible={showOnboarding}
-            onComplete={(weight, weightUnit, wUnit) => {
+            onComplete={(preferredMode, goal, weight, weightUnit) => {
+              if (preferredMode) {
+                setMode(preferredMode);
+              }
+              if (goal) {
+                setOnboardingGoal(goal);
+                saveSettingSync('onboardingGoal', goal);
+              }
               if (weight) {
                 setWeightInput(weight);
                 saveSettingSync('userWeight', weight);
               }
               if (weightUnit) handleWeightUnitChange(weightUnit);
-              if (wUnit) handleWeatherUnitChange(wUnit);
               saveSettingSync('onboardingDone', 'true');
               setShowOnboarding(false);
+
+              // Present tailored dismissible trial offer right after onboarding for free users
+              if (!isPremium && pricingConfig.features.paywallEnabled) {
+                setPaywallTrigger('onboarding');
+                setSelectedPlan(pricingConfig.tiers.annual.enabled ? 'annual' : 'monthly');
+                setShowPaywall(true);
+              }
             }}
           />
 
-          {/* Premium Paywall Subscription Modal */}
+          {/* Premium Paywall Subscription Modal (Sticky CTA Above the Fold) */}
           <Modal
             animationType="slide"
             transparent={true}
@@ -1342,116 +1412,129 @@ export default function App() {
             onRequestClose={() => setShowPaywall(false)}
           >
             <View style={styles.modalOverlay}>
-              <View style={styles.modalContent}>
-                <ScrollView style={styles.modalScrollView} contentContainerStyle={styles.modalScrollViewContent} showsVerticalScrollIndicator={false}>
+              <View style={styles.paywallModalContent}>
+                <ScrollView
+                  style={styles.paywallScrollArea}
+                  contentContainerStyle={styles.paywallScrollContent}
+                  showsVerticalScrollIndicator={false}
+                >
                   <View style={styles.proBadge}>
-                    <Text style={styles.proBadgeText}>👑 ORBIT PRO</Text>
+                    <Text style={styles.proBadgeText}>{paywallCopy.badge}</Text>
                   </View>
-                  <Text style={styles.modalTitle}>Train Smarter. Beat Your Best Lap.</Text>
-                  <Text style={styles.modalSubtitle}>Hands-free in-ear audio coaching, advanced lap analytics, and unlimited training.</Text>
-                  
-                  {/* Reassurance Timeline */}
-                  <View style={styles.timelineCard}>
-                    <Text style={styles.timelineHeader}>How your 7-Day Free Trial works:</Text>
-                    
-                    <View style={styles.timelineRow}>
-                      <View style={styles.timelineDotActive} />
-                      <View style={styles.timelineTextCol}>
-                        <Text style={styles.timelineStepTitle}>Today: Instant Full Access</Text>
-                        <Text style={styles.timelineStepDesc}>Unlock Ghost Pacer in-ear audio, GPX/CSV exports, and unlimited laps ($0.00 due today).</Text>
-                      </View>
-                    </View>
-                    
-                    <View style={styles.timelineConnector} />
-                    
-                    <View style={styles.timelineRow}>
-                      <View style={styles.timelineDot} />
-                      <View style={styles.timelineTextCol}>
-                        <Text style={styles.timelineStepTitle}>Before Day 7: Full Control</Text>
-                        <Text style={styles.timelineStepDesc}>Manage or cancel anytime in iOS Settings → Apple Account → Subscriptions.</Text>
-                      </View>
-                    </View>
-                    
-                    <View style={styles.timelineConnector} />
-                    
-                    <View style={styles.timelineRow}>
-                      <View style={styles.timelineDot} />
-                      <View style={styles.timelineTextCol}>
-                        <Text style={styles.timelineStepTitle}>Day 7: Billing Begins (or Cancel Anytime)</Text>
-                        <Text style={styles.timelineStepDesc}>Cancel anytime in Apple ID Subscriptions at least 24h before trial ends if it's not for you.</Text>
-                      </View>
-                    </View>
-                  </View>
+                  <Text style={styles.modalTitle}>{paywallCopy.title}</Text>
+                  <Text style={styles.modalSubtitle}>{paywallCopy.subtitle}</Text>
 
-                  {/* Outcome & Coaching Benefits */}
+                  {/* 3 Scannable Core Benefits */}
                   <View style={styles.benefitsList}>
-                    <View style={styles.benefitRow}>
-                      <Text style={styles.benefitIcon}>🎧</Text>
-                      <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Ghost Pacer & Audio Splits</Text>
-                        <Text style={styles.benefitItem}>Race against your personal best (PR) or negative splits with live audio cues and Lock Screen pace alerts.</Text>
-                      </View>
-                    </View>
-
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>🏃</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Unlimited Lap Sessions</Text>
-                        <Text style={styles.benefitItem}>Lift the 5-lap cap. Track 10, 25, or 50+ laps indoors and outdoors for complete endurance workouts.</Text>
+                        <Text style={styles.benefitTitle}>Unlimited Laps Indoors & Outdoors</Text>
+                        <Text style={styles.benefitItem}>
+                          Lift the {pricingConfig.features.maxFreeLaps}-lap cap. Track 10, 25, or 50+ laps per session.
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>👻</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>PR Ghost & Negative Split Pacer</Text>
+                        <Text style={styles.benefitItem}>
+                          Race your personal best or pace progressively faster with live split deltas and alerts.
+                        </Text>
                       </View>
                     </View>
 
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>📈</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Cadence & Stride Biometrics</Text>
-                        <Text style={styles.benefitItem}>Analyze cadence consistency, step frequency, stride estimates, and heading drift over time.</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.benefitRow}>
-                      <Text style={styles.benefitIcon}>📁</Text>
-                      <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>GPX & CSV Workout Exports</Text>
-                        <Text style={styles.benefitItem}>Export full GPS trails and per-lap telemetry to Garmin Connect, Apple Health, or desktop apps.</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.benefitRow}>
-                      <Text style={styles.benefitIcon}>⚡</Text>
-                      <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Negative Split Training</Text>
-                        <Text style={styles.benefitItem}>Progressive pacing strategy to build stamina and speed across your final laps.</Text>
+                        <Text style={styles.benefitTitle}>Real Analytics, Full History & Exports</Text>
+                        <Text style={styles.benefitItem}>
+                          Unlock session charts, Personal Bests, unlimited history, and per-lap CSV & GPX exports.
+                        </Text>
                       </View>
                     </View>
                   </View>
 
-                  {/* Primary Annual CTA (Highlighted, Best Value) */}
-                  {pricingConfig.tiers.annual.enabled && (
-                    <Pressable
-                      onPress={() => handlePurchase('annual')}
-                      style={styles.modalBuyBtnAnnual}
-                    >
-                      <View style={styles.bestValueBadge}>
-                        <Text style={styles.bestValueText}>BEST VALUE • 7-DAY FREE TRIAL</Text>
+                  {/* Compact Reassurance Timeline */}
+                  <View style={styles.timelineCard}>
+                    <Text style={styles.timelineHeader}>How your 7-Day Free Trial works:</Text>
+
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineDotActive} />
+                      <View style={styles.timelineTextCol}>
+                        <Text style={styles.timelineStepTitle}>Today: $0.00 Due • Instant Pro Access</Text>
+                        <Text style={styles.timelineStepDesc}>Try every Pro feature risk-free for 7 full days.</Text>
                       </View>
-                      <Text style={styles.modalBuyBtnText}>{annualPricing.title}</Text>
-                      <Text style={styles.modalBuyBtnSubtext}>{annualPricing.subtext}</Text>
-                    </Pressable>
-                  )}
-                  
-                  {/* Secondary Monthly CTA */}
-                  {pricingConfig.tiers.monthly.enabled && (
-                    <Pressable
-                      onPress={() => handlePurchase('monthly')}
-                      style={styles.modalBuyBtnMonthly}
-                    >
-                      <Text style={styles.modalBuyBtnMonthlyText}>{monthlyPricing.title}</Text>
-                      <Text style={styles.modalBuyBtnMonthlySubtext}>{monthlyPricing.subtext}</Text>
-                    </Pressable>
+                    </View>
+
+                    <View style={styles.timelineConnector} />
+
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineDot} />
+                      <View style={styles.timelineTextCol}>
+                        <Text style={styles.timelineStepTitle}>Before Day 7: Cancel Anytime</Text>
+                        <Text style={styles.timelineStepDesc}>
+                          Cancel at least 24h before Day 7 in Apple Account Subscriptions to pay nothing.
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </ScrollView>
+
+                {/* Sticky Footer: Always Visible Above the Fold */}
+                <View style={styles.paywallStickyFooter}>
+                  {/* Side-by-Side Plan Picker */}
+                  {(pricingConfig.tiers.annual.enabled || pricingConfig.tiers.monthly.enabled) && (
+                    <View style={styles.planSelectorRow}>
+                      {pricingConfig.tiers.annual.enabled && (
+                        <Pressable
+                          onPress={() => setSelectedPlan('annual')}
+                          style={[
+                            styles.planCard,
+                            activePlan === 'annual' && styles.planCardSelected,
+                          ]}
+                        >
+                          <View style={styles.planBestBadge}>
+                            <Text style={styles.planBestBadgeText}>
+                              {pricingConfig.tiers.annual.savePercentageLabel || 'SAVE 50%'}
+                            </Text>
+                          </View>
+                          <Text style={styles.planCardTitle}>Annual</Text>
+                          <Text style={styles.planCardPrice}>{annualPricing.priceLabel}</Text>
+                          <Text style={styles.planCardSub}>7 days free</Text>
+                        </Pressable>
+                      )}
+
+                      {pricingConfig.tiers.monthly.enabled && (
+                        <Pressable
+                          onPress={() => setSelectedPlan('monthly')}
+                          style={[
+                            styles.planCard,
+                            activePlan === 'monthly' && styles.planCardSelected,
+                          ]}
+                        >
+                          <Text style={styles.planCardTitle}>Monthly</Text>
+                          <Text style={styles.planCardPrice}>{monthlyPricing.priceLabel}</Text>
+                          <Text style={styles.planCardSub}>7 days free</Text>
+                        </Pressable>
+                      )}
+                    </View>
                   )}
 
-                  <Text style={styles.cancelGuaranteeText}>🛡️ Zero risk. Cancel anytime in Apple Settings before Day 7.</Text>
+                  {/* Primary Sticky CTA */}
+                  <Pressable
+                    onPress={() => handlePurchase(activePlan)}
+                    style={styles.paywallPrimaryCta}
+                  >
+                    <Text style={styles.modalBuyBtnText}>{activePlanPricing.title}</Text>
+                    <Text style={styles.modalBuyBtnSubtext}>{activePlanPricing.subtext}</Text>
+                  </Pressable>
+
+                  <Text style={styles.cancelGuaranteeText}>
+                    🛡️ $0.00 due today • Cancel anytime in Apple Settings
+                  </Text>
 
                   <View style={styles.modalRowButtons}>
                     <Pressable
@@ -1466,14 +1549,13 @@ export default function App() {
                       }}
                       style={styles.modalRestoreBtn}
                     >
-                      <Text style={styles.modalRestoreBtnText}>Restore Purchases</Text>
+                      <Text style={styles.modalRestoreBtnText}>Restore</Text>
                     </Pressable>
                     <Pressable onPress={() => setShowPaywall(false)} style={styles.modalCloseBtn}>
-                      <Text style={styles.modalCloseBtnText}>Not Now</Text>
+                      <Text style={styles.modalCloseBtnText}>{paywallCopy.dismissLabel}</Text>
                     </Pressable>
                   </View>
 
-                  {/* Footer links for Privacy Policy and Terms of Use */}
                   <View style={styles.modalFooterLinks}>
                     <Pressable onPress={() => Linking.openURL('https://senthilmkm.github.io/lap-counter/privacy.html')}>
                       <Text style={styles.modalFooterLinkText}>Privacy Policy</Text>
@@ -1483,7 +1565,7 @@ export default function App() {
                       <Text style={styles.modalFooterLinkText}>Terms of Use (EULA)</Text>
                     </Pressable>
                   </View>
-                </ScrollView>
+                </View>
               </View>
             </View>
           </Modal>
@@ -1688,7 +1770,7 @@ export default function App() {
                         onPress={async () => {
                           if (!isPremium) {
                             setSelectedWorkout(null);
-                            setShowPaywall(true);
+                            openPaywall('strava');
                             return;
                           }
                           const rawPath = getWorkoutPath(selectedWorkout.id);
@@ -1697,7 +1779,7 @@ export default function App() {
                             Alert.alert('Strava Sync', 'Workout successfully synced to your Strava activity feed! 🚴‍♂️');
                           } else if (res.paywallRequired) {
                             setSelectedWorkout(null);
-                            setShowPaywall(true);
+                            openPaywall('strava');
                           } else {
                             Alert.alert('Strava Sync', res.error || 'Failed to upload workout to Strava.');
                           }
@@ -1727,7 +1809,7 @@ export default function App() {
                       <Pressable
                         onPress={() => {
                           setSelectedWorkout(null);
-                          setShowPaywall(true);
+                          openPaywall('exports');
                         }}
                         style={[styles.completedPaywallBtn, { marginTop: 12, width: '100%' }]}
                       >
@@ -1769,7 +1851,7 @@ export default function App() {
             visible={showStravaModal}
             onClose={() => setShowStravaModal(false)}
             isPremium={isPremium}
-            onShowPaywall={() => setShowPaywall(true)}
+            onShowPaywall={() => openPaywall('strava')}
             onConnectionChange={(connected) => {
               setStravaSyncActive(connected);
             }}
@@ -2307,6 +2389,7 @@ function FinishedCard(props: {
   elapsedSeconds: number;
   steps: number;
   isPremium: boolean;
+  maxFreeLaps: number;
   onShowPaywall: () => void;
   onExportCSV: () => void;
   onExportGPX: () => void;
@@ -2406,7 +2489,7 @@ function FinishedCard(props: {
         </Pressable>
       )}
 
-      {/* Exporter triggers for premium tier */}
+      {/* Exporter triggers for premium tier / High-intent post-workout upsell */}
       {props.isPremium ? (
         <View style={styles.row}>
           <Pressable onPress={props.onExportCSV} style={styles.exportBtn}>
@@ -2417,8 +2500,18 @@ function FinishedCard(props: {
           </Pressable>
         </View>
       ) : (
-        <Pressable onPress={props.onShowPaywall} style={styles.completedPaywallBtn}>
-          <Text style={styles.completedPaywallText}>👑 Export GPX/CSV & View Advanced Stats</Text>
+        <Pressable onPress={props.onShowPaywall} style={styles.postWorkoutUpsellCard}>
+          <Text style={styles.postWorkoutUpsellTitle}>
+            {props.count >= props.maxFreeLaps
+              ? `🔥 You maxed out the ${props.maxFreeLaps}-lap free limit!`
+              : '👑 Ready to Level Up Your Next Workout?'}
+          </Text>
+          <Text style={styles.postWorkoutUpsellSub}>
+            Unlock unlimited laps, real performance analytics, PR Ghost Pacer, and GPX/CSV exports.
+          </Text>
+          <View style={styles.postWorkoutUpsellBtn}>
+            <Text style={styles.postWorkoutUpsellBtnText}>Start 7-Day Free Trial →</Text>
+          </View>
         </Pressable>
       )}
 
@@ -2904,15 +2997,22 @@ function SettingsScreen(props: {
 
 function OnboardingWizard(props: {
   visible: boolean;
-  onComplete: (weight: string | null, weightUnit: 'lbs' | 'kg' | null, weatherUnit: 'celsius' | 'fahrenheit' | null) => void;
+  onComplete: (
+    preferredMode: LapMode,
+    goal: OnboardingGoal,
+    weight: string | null,
+    weightUnit: 'lbs' | 'kg' | null
+  ) => void;
 }) {
   const [step, setStep] = useState(0);
+  const [preferredMode, setPreferredMode] = useState<LapMode>('outdoor');
+  const [selectedEnv, setSelectedEnv] = useState<'indoor' | 'outdoor' | 'both'>('outdoor');
+  const [goal, setGoal] = useState<OnboardingGoal>('endurance');
   const [weight, setWeight] = useState('');
   const [wUnit, setWUnit] = useState<'lbs' | 'kg'>('lbs');
-  const [weatherUnit, setWeatherUnit] = useState<'celsius' | 'fahrenheit'>('fahrenheit');
 
   const handleComplete = () => {
-    props.onComplete(weight || null, wUnit, weatherUnit);
+    props.onComplete(preferredMode, goal, weight || null, wUnit);
   };
 
   return (
@@ -2934,23 +3034,109 @@ function OnboardingWizard(props: {
           {step === 0 && (
             <View style={styles.onboardingStep}>
               <Text style={styles.onboardingEmoji}>🏃‍♂️</Text>
-              <Text style={styles.onboardingTitle}>Welcome to Orbit!</Text>
+              <Text style={styles.onboardingTitle}>Where do you walk or run?</Text>
               <Text style={styles.onboardingDesc}>
-                Track indoor and outdoor laps with precision.
-
-Let’s set up your profile in 2 quick steps.
+                Orbit automatically counts your laps using GPS outdoors or precision sensor fusion indoors.
               </Text>
+              <View style={styles.onboardingChoiceList}>
+                <Pressable
+                  onPress={() => {
+                    setSelectedEnv('outdoor');
+                    setPreferredMode('outdoor');
+                  }}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    selectedEnv === 'outdoor' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>☀️ Track, Park, or Trail</Text>
+                  <Text style={styles.onboardingChoiceSub}>Hands-free background GPS lap tracking</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setSelectedEnv('indoor');
+                    setPreferredMode('indoor');
+                  }}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    selectedEnv === 'indoor' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>🏢 Home, Hallway, or Gym</Text>
+                  <Text style={styles.onboardingChoiceSub}>Sensor fusion for indoor walking & running loops</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setSelectedEnv('both');
+                    setPreferredMode('outdoor');
+                  }}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    selectedEnv === 'both' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>🔄 Both Tracks & Indoors</Text>
+                  <Text style={styles.onboardingChoiceSub}>Switch modes anytime based on weather</Text>
+                </Pressable>
+              </View>
               <Pressable onPress={() => setStep(1)} style={styles.onboardingBtn}>
-                <Text style={styles.onboardingBtnText}>Get Started →</Text>
+                <Text style={styles.onboardingBtnText}>Continue →</Text>
               </Pressable>
             </View>
           )}
 
           {step === 1 && (
             <View style={styles.onboardingStep}>
+              <Text style={styles.onboardingEmoji}>🎯</Text>
+              <Text style={styles.onboardingTitle}>What’s your main goal?</Text>
+              <Text style={styles.onboardingDesc}>
+                We’ll tailor Orbit’s lap tracking and coaching tools for you.
+              </Text>
+              <View style={styles.onboardingChoiceList}>
+                <Pressable
+                  onPress={() => setGoal('endurance')}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    goal === 'endurance' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>🏃 Track Longer Sessions (10+ Laps)</Text>
+                  <Text style={styles.onboardingChoiceSub}>Stay focused without losing count</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setGoal('pace')}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    goal === 'pace' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>👻 Beat My Pace with Ghost Pacer</Text>
+                  <Text style={styles.onboardingChoiceSub}>Race PR splits or faster negative splits</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setGoal('analytics')}
+                  style={[
+                    styles.onboardingChoiceCard,
+                    goal === 'analytics' && styles.onboardingChoiceCardActive,
+                  ]}
+                >
+                  <Text style={styles.onboardingChoiceTitle}>📈 Monitor Progress & Analytics</Text>
+                  <Text style={styles.onboardingChoiceSub}>Track trends, personal bests, and export splits</Text>
+                </Pressable>
+              </View>
+              <Pressable onPress={() => setStep(2)} style={styles.onboardingBtn}>
+                <Text style={styles.onboardingBtnText}>Continue →</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {step === 2 && (
+            <View style={styles.onboardingStep}>
               <Text style={styles.onboardingEmoji}>💪</Text>
-              <Text style={styles.onboardingTitle}>Body Profile</Text>
-              <Text style={styles.onboardingDesc}>We use your weight to estimate calories burned during each workout.</Text>
+              <Text style={styles.onboardingTitle}>Quick Calorie Profile</Text>
+              <Text style={styles.onboardingDesc}>
+                Optional — enter your weight so Orbit can estimate calories burned per workout.
+              </Text>
               <View style={styles.weightRow}>
                 <View style={styles.weightInputBox}>
                   <Text style={styles.inputLabel}>Weight</Text>
@@ -2982,36 +3168,11 @@ Let’s set up your profile in 2 quick steps.
                   </View>
                 </View>
               </View>
-              <Pressable onPress={() => setStep(2)} style={styles.onboardingBtn}>
-                <Text style={styles.onboardingBtnText}>Continue →</Text>
-              </Pressable>
-              <Pressable onPress={() => setStep(2)} style={styles.onboardingSkipBtn}>
-                <Text style={styles.onboardingSkipText}>Skip for now</Text>
-              </Pressable>
-            </View>
-          )}
-
-          {step === 2 && (
-            <View style={styles.onboardingStep}>
-              <Text style={styles.onboardingEmoji}>🌡️</Text>
-              <Text style={styles.onboardingTitle}>Weather Preferences</Text>
-              <Text style={styles.onboardingDesc}>How would you like to see outdoor temperature in the weather banner?</Text>
-              <View style={[styles.unitToggleRow, { marginTop: 16, marginBottom: 24 }]}>
-                <Pressable
-                  onPress={() => setWeatherUnit('celsius')}
-                  style={[styles.unitToggleBtn, { paddingVertical: 14 }, weatherUnit === 'celsius' && styles.unitToggleBtnActive]}
-                >
-                  <Text style={[styles.unitToggleText, weatherUnit === 'celsius' && styles.unitToggleTextActive]}>°C  Celsius</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setWeatherUnit('fahrenheit')}
-                  style={[styles.unitToggleBtn, { paddingVertical: 14 }, weatherUnit === 'fahrenheit' && styles.unitToggleBtnActive]}
-                >
-                  <Text style={[styles.unitToggleText, weatherUnit === 'fahrenheit' && styles.unitToggleTextActive]}>°F  Fahrenheit</Text>
-                </Pressable>
-              </View>
               <Pressable onPress={handleComplete} style={styles.onboardingBtn}>
-                <Text style={styles.onboardingBtnText}>✨ Start Using App</Text>
+                <Text style={styles.onboardingBtnText}>✨ Start Tracking</Text>
+              </Pressable>
+              <Pressable onPress={handleComplete} style={styles.onboardingSkipBtn}>
+                <Text style={styles.onboardingSkipText}>Skip for now</Text>
               </Pressable>
             </View>
           )}
@@ -3726,6 +3887,195 @@ const styles = StyleSheet.create({
     color: '#4b5563',
     fontSize: 13,
     textDecorationLine: 'underline',
+  },
+  onboardingChoiceList: {
+    width: '100%',
+    gap: 10,
+    marginBottom: 20,
+  },
+  onboardingChoiceCard: {
+    backgroundColor: '#0f172a',
+    borderWidth: 1.5,
+    borderColor: '#1f2937',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  onboardingChoiceCardActive: {
+    borderColor: '#10b981',
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+  },
+  onboardingChoiceTitle: {
+    color: '#f8fafc',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  onboardingChoiceSub: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  freeTrialBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(139, 92, 246, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.45)',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+  },
+  freeTrialBannerTitle: {
+    color: '#e9d5ff',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  freeTrialBannerSub: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  freeTrialPill: {
+    backgroundColor: '#8b5cf6',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  freeTrialPillText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  postWorkoutUpsellCard: {
+    width: '100%',
+    backgroundColor: 'rgba(139, 92, 246, 0.16)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(139, 92, 246, 0.5)',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 12,
+    alignItems: 'center',
+  },
+  postWorkoutUpsellTitle: {
+    color: '#f5f3ff',
+    fontSize: 15,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  postWorkoutUpsellSub: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+    marginBottom: 12,
+  },
+  postWorkoutUpsellBtn: {
+    backgroundColor: '#8b5cf6',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    width: '100%',
+    alignItems: 'center',
+  },
+  postWorkoutUpsellBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  paywallModalContent: {
+    backgroundColor: '#111827',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomLeftRadius: isIPad ? 24 : 0,
+    borderBottomRightRadius: isIPad ? 24 : 0,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 14,
+    borderWidth: 1,
+    borderColor: '#1f2937',
+    borderBottomWidth: isIPad ? 1 : 0,
+    maxHeight: '92%',
+    width: isIPad ? 500 : '100%',
+  },
+  paywallScrollArea: {
+    width: '100%',
+    flexShrink: 1,
+  },
+  paywallScrollContent: {
+    alignItems: 'center',
+    paddingBottom: 8,
+  },
+  paywallStickyFooter: {
+    width: '100%',
+    borderTopWidth: 1,
+    borderTopColor: '#1f2937',
+    paddingTop: 12,
+    alignItems: 'center',
+  },
+  planSelectorRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginBottom: 10,
+  },
+  planCard: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    borderWidth: 1.5,
+    borderColor: '#334155',
+    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    position: 'relative',
+  },
+  planCardSelected: {
+    borderColor: '#10b981',
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+  },
+  planBestBadge: {
+    position: 'absolute',
+    top: -9,
+    backgroundColor: '#10b981',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  planBestBadgeText: {
+    color: '#022c22',
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  planCardTitle: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  planCardPrice: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  planCardSub: {
+    color: '#34d399',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  paywallPrimaryCta: {
+    width: '100%',
+    backgroundColor: '#8b5cf6',
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    marginBottom: 6,
   },
   tabBarItem: {
     flex: 1,
