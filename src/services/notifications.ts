@@ -109,11 +109,13 @@ export async function cancelAllNotifications(): Promise<void> {
 }
 
 /**
- * Schedule a local "Lap X complete" notification.
+ * Schedule a local "Lap X complete" notification, with an optional
+ * Ghost Pacer split cue body when pacing is active.
  */
 export async function notifyLapCompleted(
   count: number,
-  target: number
+  target: number,
+  customBody?: string | null
 ): Promise<string | null> {
   try {
     const granted = await ensureNotificationPermission();
@@ -121,7 +123,7 @@ export async function notifyLapCompleted(
     return await Notifications.scheduleNotificationAsync({
       content: {
         title: 'Orbit',
-        body: `Lap ${count} complete!`,
+        body: customBody && customBody.trim().length > 0 ? customBody : `Lap ${count} of ${target} complete!`,
         data: { type: 'lap-completed', count, target },
         sound: 'default',
       },

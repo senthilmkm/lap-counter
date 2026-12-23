@@ -19,6 +19,15 @@ export interface DBGpsPoint {
   timestamp: number;
 }
 
+export interface DBWorkoutLap {
+  workoutId: string;
+  lapNumber: number;
+  durationSeconds: number;
+  steps: number;
+  distanceMeters: number;
+  timestamp: number;
+}
+
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 
 /**
@@ -51,6 +60,16 @@ export function getDatabase(): SQLite.SQLiteDatabase | null {
         timestamp INTEGER,
         FOREIGN KEY(workoutId) REFERENCES workouts(id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS workout_laps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workoutId TEXT,
+        lapNumber INTEGER,
+        durationSeconds REAL,
+        steps INTEGER,
+        distanceMeters REAL,
+        timestamp INTEGER,
+        FOREIGN KEY(workoutId) REFERENCES workouts(id) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -68,7 +87,11 @@ export function getDatabase(): SQLite.SQLiteDatabase | null {
  * Saves a completed workout session and its corresponding GPS coordinate trail.
  * Uses a single database transaction for safety.
  */
-export async function saveWorkout(workout: DBWorkout, path: DBGpsPoint[]): Promise<boolean> {
+export async function saveWorkout(
+  workout: DBWorkout,
+  path: DBGpsPoint[],
+  laps?: Array<Omit<DBWorkoutLap, 'workoutId'>>
+): Promise<boolean> {
   const db = getDatabase();
   if (!db) return false;
 
@@ -99,6 +122,27 @@ export async function saveWorkout(workout: DBWorkout, path: DBGpsPoint[]): Promi
             `INSERT INTO gps_points (workoutId, latitude, longitude, accuracy, timestamp) 
              VALUES (?, ?, ?, ?, ?)`,
             [workout.id, pt.latitude, pt.longitude, pt.accuracy ?? 0, pt.timestamp]
+          );
+        });
+      });
+    }
+
+    // Write real per-lap split records if captured
+    if (laps && laps.length > 0) {
+      db.withTransactionSync(() => {
+        db.runSync(`DELETE FROM workout_laps WHERE workoutId = ?`, [workout.id]);
+        laps.forEach((lap) => {
+          db.runSync(
+            `INSERT INTO workout_laps (workoutId, lapNumber, durationSeconds, steps, distanceMeters, timestamp)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              workout.id,
+              lap.lapNumber,
+              lap.durationSeconds,
+              lap.steps,
+              lap.distanceMeters,
+              lap.timestamp,
+            ]
           );
         });
       });
@@ -156,6 +200,24 @@ export function getWorkoutPath(workoutId: string): DBGpsPoint[] {
     );
   } catch (e) {
     console.warn('Failed to query GPS path details:', e);
+    return [];
+  }
+}
+
+/**
+ * Retrieves recorded per-lap split records associated with a specific workout.
+ */
+export function getWorkoutLaps(workoutId: string): DBWorkoutLap[] {
+  const db = getDatabase();
+  if (!db) return [];
+
+  try {
+    return db.getAllSync<DBWorkoutLap>(
+      `SELECT workoutId, lapNumber, durationSeconds, steps, distanceMeters, timestamp FROM workout_laps WHERE workoutId = ? ORDER BY lapNumber ASC`,
+      [workoutId]
+    );
+  } catch (e) {
+    console.warn('Failed to query workout laps:', e);
     return [];
   }
 }

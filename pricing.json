@@ -11,7 +11,7 @@
   },
   "announcements": {
     "global": {
-      "message": "Welcome to Orbit 1.0! Tap Start, pocket your device, and let our hands-free sensor fusion track every lap indoors and outdoors",
+      "message": "Welcome to Orbit! Track outdoor laps hands-free with background GPS, or keep your screen open indoors for sensor-fusion lap counting.",
       "show": true
     },
     "freeTier": {

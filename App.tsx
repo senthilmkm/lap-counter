@@ -28,12 +28,13 @@ import { OutdoorDetectorState, GeoPoint, haversineDistance } from './src/logic/o
 import { useSubscription } from './src/state/useSubscription';
 import { getPackagePricingDetails } from './src/services/billing';
 import { exportWorkoutFile, generateGPX, generateCSV, ExporterLap } from './src/services/exporter';
-import { saveWorkout, getWorkouts, getWorkoutPath, DBWorkout, getSettingSync, saveSettingSync, deleteWorkout } from './src/services/database';
+import { saveWorkout, getWorkouts, getWorkoutPath, getWorkoutLaps, DBWorkout, getSettingSync, saveSettingSync, deleteWorkout } from './src/services/database';
 import WorkoutMap from './src/components/WorkoutMap';
 import GhostPacerHUD from './src/components/GhostPacerHUD';
 import ShareableLapCard from './src/components/ShareableLapCard';
 import StravaConnectModal from './src/components/StravaConnectModal';
-import { GhostMode } from './src/logic/ghostPacer';
+import { GhostMode, GhostPacerConfig } from './src/logic/ghostPacer';
+import { computeWorkoutAnalytics } from './src/logic/analytics';
 import {
   uploadWorkoutToStrava,
   isStravaAutoSyncEnabled,
@@ -237,12 +238,15 @@ export default function App() {
     ghostConfig,
     ghostState,
     setGhostConfig,
+    lapSplits,
+    currentLapElapsedSeconds,
   } = useLapCounter();
 
   const [activeTab, setActiveTab] = useState<'workout' | 'history' | 'analytics' | 'settings'>('workout');
   const [showPaywall, setShowPaywall] = useState(false);
   const [selectedGhostMode, setSelectedGhostMode] = useState<GhostMode>('none');
   const [targetLapSeconds, setTargetLapSeconds] = useState<number>(90);
+  const [targetLapInput, setTargetLapInput] = useState<string>('90');
   const [showSocialCard, setShowSocialCard] = useState(false);
   const [showStravaModal, setShowStravaModal] = useState(false);
   const [socialCardData, setSocialCardData] = useState<SocialCardData | null>(null);
@@ -535,13 +539,10 @@ export default function App() {
         const totalSteps = mode === 'indoor' ? (state as DetectorState).steps || 0 : 0;
         const avgCadence = totalSteps > 0 ? (totalSteps * 60) / totalDuration : 0;
         
-        // Estimate average stride length or calculate for outdoors
+        // Estimate average stride length (indoor baseline; outdoor steps are not counted via GPS)
         let estimatedStride = 0;
-        if (mode === 'outdoor') {
-          const gpsPointsCount = gpsPath.length;
-          estimatedStride = gpsPointsCount > 0 ? 1.05 : 0;
-        } else {
-          estimatedStride = totalSteps > 0 ? 0.75 : 0;
+        if (mode === 'indoor' && totalSteps > 0) {
+          estimatedStride = 0.75;
         }
 
         const item: DBWorkout = {
@@ -573,9 +574,15 @@ export default function App() {
           recordsBroken.push(`Longest Session: ${formatDuration(totalDuration)}`);
         }
 
-        // 3. Fastest Lap
+        // 3. Fastest Lap (prefer real captured lapSplits, fallback to lapTimes)
         let minLapDuration = 999999;
-        if (lapTimes.length > 0) {
+        if (lapSplits.length > 0) {
+          for (const s of lapSplits) {
+            if (s.durationSeconds > 0 && s.durationSeconds < minLapDuration) {
+              minLapDuration = s.durationSeconds;
+            }
+          }
+        } else if (lapTimes.length > 0) {
           let prevTime = 0;
           for (const t of lapTimes) {
             const lapDuration = t - prevTime;
@@ -597,7 +604,7 @@ export default function App() {
           setBrokenRecords([]);
         }
 
-        saveWorkout(item, gpsPath).then(async () => {
+        saveWorkout(item, gpsPath, lapSplits).then(async () => {
           reloadHistory();
           // Auto-Sync to Strava if enabled, feature active, and Pro active
           if (FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && isPremium && stravaSyncActive) {
@@ -609,7 +616,7 @@ export default function App() {
         });
       }
     }
-  }, [isFinished, sessionStartTs, sessionEndTs, mode, state, gpsPath, historyList, elapsedSeconds, recordMostLaps, recordLongestSession, recordFastestLap, lapTimes, isPremium, stravaSyncActive]);
+  }, [isFinished, sessionStartTs, sessionEndTs, mode, state, gpsPath, historyList, elapsedSeconds, recordMostLaps, recordLongestSession, recordFastestLap, lapTimes, lapSplits, isPremium, stravaSyncActive]);
 
   const onStart = async () => {
     saveSettingSync('userWeight', weightInput);
@@ -638,15 +645,19 @@ export default function App() {
       return;
     }
 
+    const effectiveTargetLapSec = Math.max(5, parseInt(targetLapInput, 10) || targetLapSeconds || 90);
+    setTargetLapSeconds(effectiveTargetLapSec);
+
     const startPayload = {
       mode,
       targetLaps: parsed,
       disableBle,
       isPremium,
+      maxFreeLaps: pricingConfig.features.maxFreeLaps,
       voiceCuesEnabled,
       ghostMode: selectedGhostMode,
-      ghostTargetLapSeconds: targetLapSeconds,
-      prLapSeconds: recordFastestLap < 999999 ? recordFastestLap : 90,
+      ghostTargetLapSeconds: effectiveTargetLapSec,
+      prLapSeconds: recordFastestLap < 999999 ? recordFastestLap : effectiveTargetLapSec,
       gpsModePremiumGated: pricingConfig.features.gpsModePremiumGated,
       ghostPacerPremiumGated: pricingConfig.features.ghostPacerPremiumGated,
     };
@@ -706,39 +717,64 @@ export default function App() {
 
   const handleExportCSV = async (workout: DBWorkout) => {
     const rawPath = getWorkoutPath(workout.id);
+    const savedLaps = getWorkoutLaps(workout.id);
     const laps: ExporterLap[] = [];
 
-    // For outdoor workouts: compute total GPS distance and distribute per lap
-    let totalGpsDistM = 0;
-    if (workout.mode === 'outdoor' && rawPath.length > 1) {
-      for (let i = 1; i < rawPath.length; i++) {
-        totalGpsDistM += haversineDistance(
-          { latitude: rawPath[i - 1].latitude, longitude: rawPath[i - 1].longitude, accuracy: rawPath[i - 1].accuracy ?? 0 },
-          { latitude: rawPath[i].latitude, longitude: rawPath[i].longitude, accuracy: rawPath[i].accuracy ?? 0 }
-        );
+    if (savedLaps.length > 0) {
+      for (const s of savedLaps) {
+        if (workout.mode === 'outdoor') {
+          laps.push({
+            lapNumber: s.lapNumber,
+            durationSeconds: Math.round(s.durationSeconds),
+            steps: 0,
+            cadence: 0,
+            distanceMeters: s.distanceMeters > 0 ? s.distanceMeters : undefined,
+          });
+        } else {
+          const lapCadence = s.durationSeconds > 0 && s.steps > 0 ? (s.steps * 60) / s.durationSeconds : workout.cadence;
+          laps.push({
+            lapNumber: s.lapNumber,
+            durationSeconds: Math.round(s.durationSeconds),
+            steps: s.steps,
+            cadence: lapCadence,
+            yawDrift: workout.totalLaps > 0 ? workout.yawDrift / workout.totalLaps : undefined,
+          });
+        }
       }
-    }
+    } else {
+      // Legacy fallback for workouts recorded before per-lap splits were persisted
+      let totalGpsDistM = 0;
+      if (workout.mode === 'outdoor' && rawPath.length > 1) {
+        for (let i = 1; i < rawPath.length; i++) {
+          totalGpsDistM += haversineDistance(
+            { latitude: rawPath[i - 1].latitude, longitude: rawPath[i - 1].longitude, accuracy: rawPath[i - 1].accuracy ?? 0 },
+            { latitude: rawPath[i].latitude, longitude: rawPath[i].longitude, accuracy: rawPath[i].accuracy ?? 0 }
+          );
+        }
+      }
 
-    for (let i = 1; i <= workout.totalLaps; i++) {
-      const dur = Math.round(workout.endTime - workout.startTime) / 1000 / workout.totalLaps;
-      if (workout.mode === 'outdoor') {
-        laps.push({
-          lapNumber: i,
-          durationSeconds: Math.round(dur),
-          steps: 0,
-          cadence: 0,
-          distanceMeters: totalGpsDistM > 0 ? totalGpsDistM / workout.totalLaps : undefined,
-        });
-      } else {
-        const st = workout.steps / workout.totalLaps;
-        const cad = workout.cadence || 160;
-        laps.push({
-          lapNumber: i,
-          durationSeconds: Math.round(dur),
-          steps: Math.round(st),
-          cadence: cad,
-          yawDrift: workout.yawDrift / workout.totalLaps,
-        });
+      const safeTotalLaps = Math.max(1, workout.totalLaps);
+      for (let i = 1; i <= workout.totalLaps; i++) {
+        const dur = Math.round(workout.endTime - workout.startTime) / 1000 / safeTotalLaps;
+        if (workout.mode === 'outdoor') {
+          laps.push({
+            lapNumber: i,
+            durationSeconds: Math.round(dur),
+            steps: 0,
+            cadence: 0,
+            distanceMeters: totalGpsDistM > 0 ? totalGpsDistM / safeTotalLaps : undefined,
+          });
+        } else {
+          const st = workout.steps / safeTotalLaps;
+          const cad = workout.cadence || 0;
+          laps.push({
+            lapNumber: i,
+            durationSeconds: Math.round(dur),
+            steps: Math.round(st),
+            cadence: cad,
+            yawDrift: workout.yawDrift / safeTotalLaps,
+          });
+        }
       }
     }
 
@@ -777,6 +813,33 @@ export default function App() {
         },
       ]
     );
+  };
+
+  const analytics = useMemo(
+    () =>
+      computeWorkoutAnalytics(historyList, getWorkoutLaps, {
+        mostLaps: recordMostLaps,
+        fastestLapSeconds: recordFastestLap,
+        longestSessionSeconds: recordLongestSession,
+      }),
+    [historyList, recordMostLaps, recordFastestLap, recordLongestSession]
+  );
+
+  const handleManageSubscription = async () => {
+    const url =
+      Platform.OS === 'ios'
+        ? 'https://apps.apple.com/account/subscriptions'
+        : 'https://play.google.com/store/account/subscriptions';
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert(
+        'Manage Subscription',
+        Platform.OS === 'ios'
+          ? 'Open iOS Settings → Apple Account → Subscriptions to manage or cancel your Orbit Pro plan.'
+          : 'Open Google Play Store → Payments & subscriptions → Subscriptions to manage your Orbit Pro plan.'
+      );
+    }
   };
 
   return (
@@ -830,7 +893,14 @@ export default function App() {
                   ghostMode={selectedGhostMode}
                   onGhostModeChange={setSelectedGhostMode}
                   ghostTargetSec={targetLapSeconds}
-                  onGhostTargetSecChange={setTargetLapSeconds}
+                  ghostTargetInput={targetLapInput}
+                  onGhostTargetInputChange={(v) => {
+                    setTargetLapInput(v);
+                    const parsedSec = parseInt(v, 10);
+                    if (Number.isFinite(parsedSec) && parsedSec > 0) {
+                      setTargetLapSeconds(parsedSec);
+                    }
+                  }}
                   prLapSeconds={recordFastestLap < 999999 ? recordFastestLap : null}
                 />
               )}
@@ -846,6 +916,7 @@ export default function App() {
                   onReset={confirmReset}
                   startTs={sessionStartTs}
                   elapsedSeconds={elapsedSeconds}
+                  currentLapElapsedSeconds={currentLapElapsedSeconds}
                   isPaused={isPaused}
                   gpsPath={gpsPath}
                   pointA={mode === 'outdoor' ? (state as OutdoorDetectorState).pointA : null}
@@ -858,6 +929,7 @@ export default function App() {
                   onMapTypeToggle={() => setMapType(prev => prev === 'standard' ? 'satellite' : 'standard')}
                   ghostMode={selectedGhostMode}
                   ghostState={ghostState}
+                  ghostConfig={ghostConfig}
                   targetLapSeconds={targetLapSeconds}
                 />
               )}
@@ -910,7 +982,11 @@ export default function App() {
                     }
                     const durSec = Math.max(1, elapsedSeconds);
                     const splits: number[] = [];
-                    if (lapTimes.length > 0) {
+                    if (lapSplits.length > 0) {
+                      for (const s of lapSplits) {
+                        splits.push(Math.round(s.durationSeconds));
+                      }
+                    } else if (lapTimes.length > 0) {
                       let prev = 0;
                       for (const t of lapTimes) {
                         splits.push(t - prev);
@@ -1018,67 +1094,122 @@ export default function App() {
               <Text style={styles.title}>Analytics</Text>
 
               {isPremium ? (
-                <View style={styles.analyticsWrapper}>
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Performance Averages</Text>
-                    <View style={styles.statsRow}>
-                      <View style={styles.statBox}>
-                        <Text style={styles.statLabel}>Avg Cadence</Text>
-                        <Text style={styles.statValue}>162 spm</Text>
+                analytics.totalWorkouts === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <Text style={styles.lockIcon}>📊</Text>
+                    <Text style={styles.lockTitle}>No Workout Data Yet</Text>
+                    <Text style={styles.emptyText}>
+                      Complete your first session to unlock real lap pacing trends, cadence metrics, and personal records here.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.analyticsWrapper}>
+                    <View style={styles.card}>
+                      <Text style={styles.cardTitle}>Performance Averages</Text>
+                      <View style={styles.statsRow}>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Avg Lap</Text>
+                          <Text style={styles.statValue}>
+                            {analytics.avgLapSeconds !== null ? formatDuration(analytics.avgLapSeconds) : '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Avg Cadence</Text>
+                          <Text style={styles.statValue}>
+                            {analytics.avgCadenceSpm !== null ? `${analytics.avgCadenceSpm} spm` : '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Total Laps</Text>
+                          <Text style={styles.statValue}>{analytics.totalLaps}</Text>
+                        </View>
                       </View>
-                      <View style={styles.statBox}>
-                        <Text style={styles.statLabel}>Stride Length</Text>
-                        <Text style={styles.statValue}>1.05 m</Text>
-                      </View>
-                      <View style={styles.statBox}>
-                        <Text style={styles.statLabel}>Avg Drift</Text>
-                        <Text style={styles.statValue}>0.8% / lap</Text>
+                      <View style={[styles.statsRow, { marginTop: 10 }]}>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Sessions</Text>
+                          <Text style={styles.statValue}>{analytics.totalWorkouts}</Text>
+                        </View>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Total Time</Text>
+                          <Text style={styles.statValue}>{formatDuration(analytics.totalDurationSeconds)}</Text>
+                        </View>
+                        <View style={styles.statBox}>
+                          <Text style={styles.statLabel}>Indoor Drift</Text>
+                          <Text style={styles.statValue}>
+                            {analytics.avgDriftMeters !== null ? `${analytics.avgDriftMeters} m` : '—'}
+                          </Text>
+                        </View>
                       </View>
                     </View>
-                  </View>
 
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Cadence Consistency Log</Text>
-                    <View style={styles.chartMockContainer}>
-                      <View style={[styles.chartBar, { height: 110 }]}><Text style={styles.chartBarText}>156</Text></View>
-                      <View style={[styles.chartBar, { height: 120 }]}><Text style={styles.chartBarText}>160</Text></View>
-                      <View style={[styles.chartBar, { height: 135 }]}><Text style={styles.chartBarText}>164</Text></View>
-                      <View style={[styles.chartBar, { height: 130 }]}><Text style={styles.chartBarText}>162</Text></View>
-                      <View style={[styles.chartBar, { height: 145 }]}><Text style={styles.chartBarText}>168</Text></View>
+                    <View style={styles.card}>
+                      <Text style={styles.cardTitle}>Recent Sessions (Laps Completed)</Text>
+                      {(() => {
+                        const maxLaps = Math.max(1, ...analytics.recentSessions.map((s) => s.laps));
+                        return (
+                          <View style={styles.chartMockContainer}>
+                            {analytics.recentSessions.map((session) => {
+                              const barHeight = Math.max(24, Math.round((session.laps / maxLaps) * 105));
+                              return (
+                                <View key={session.id} style={styles.chartBarCol}>
+                                  <View
+                                    style={[
+                                      styles.chartBar,
+                                      {
+                                        height: barHeight,
+                                        backgroundColor: session.mode === 'outdoor' ? '#10b981' : '#8b5cf6',
+                                      },
+                                    ]}
+                                  >
+                                    <Text style={styles.chartBarText}>{session.laps}</Text>
+                                  </View>
+                                  <Text style={styles.chartBarLabel}>{session.label}</Text>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        );
+                      })()}
+                      <Text style={styles.chartMockLegend}>
+                        🟣 Indoor ({analytics.indoorCount})   •   🟢 Outdoor ({analytics.outdoorCount})
+                      </Text>
                     </View>
-                    <Text style={styles.chartMockLegend}>Session 1    Session 2    Session 3    Session 4    Session 5</Text>
-                  </View>
 
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>🏆 Personal Bests</Text>
-                    <View style={styles.summaryTable}>
-                      <View style={styles.summaryRow}>
-                        <Text style={styles.summaryLabel}>Most Laps</Text>
-                        <Text style={styles.summaryValue}>
-                          {recordMostLaps > 0 ? `${recordMostLaps} laps` : '—'}
-                        </Text>
-                      </View>
-                      <View style={styles.summaryRow}>
-                        <Text style={styles.summaryLabel}>Fastest Lap</Text>
-                        <Text style={styles.summaryValue}>
-                          {recordFastestLap < 999999 ? formatDuration(recordFastestLap) : '—'}
-                        </Text>
-                      </View>
-                      <View style={styles.summaryRow}>
-                        <Text style={styles.summaryLabel}>Longest Run</Text>
-                        <Text style={styles.summaryValue}>
-                          {recordLongestSession > 0 ? formatDuration(recordLongestSession) : '—'}
-                        </Text>
+                    <View style={styles.card}>
+                      <Text style={styles.cardTitle}>🏆 Personal Bests</Text>
+                      <View style={styles.summaryTable}>
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>Most Laps</Text>
+                          <Text style={styles.summaryValue}>
+                            {analytics.bestMostLaps > 0 ? `${analytics.bestMostLaps} laps` : '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>Fastest Lap</Text>
+                          <Text style={styles.summaryValue}>
+                            {analytics.bestFastestLapSeconds !== null
+                              ? formatDuration(analytics.bestFastestLapSeconds)
+                              : '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.summaryRow}>
+                          <Text style={styles.summaryLabel}>Longest Session</Text>
+                          <Text style={styles.summaryValue}>
+                            {analytics.bestLongestSessionSeconds > 0
+                              ? formatDuration(analytics.bestLongestSessionSeconds)
+                              : '—'}
+                          </Text>
+                        </View>
                       </View>
                     </View>
                   </View>
-                </View>
+                )
               ) : (
                 <View style={styles.lockCard}>
                   <Text style={styles.lockIcon}>🔒</Text>
                   <Text style={styles.lockTitle}>Advanced Analytics Gated</Text>
                   <Text style={styles.lockDescription}>
-                    Unlock detailed cadence stats, stride length estimations, relative displacement drift graphs, and turn-rate logs.
+                    Unlock session trends, real lap pacing averages, cadence biometrics, and personal best tracking.
                   </Text>
                   <Pressable onPress={() => setShowPaywall(true)} style={styles.lockUpgradeBtn}>
                     <Text style={styles.lockUpgradeBtnText}>Unlock Premium</Text>
@@ -1107,6 +1238,7 @@ export default function App() {
               isPremium={isPremium}
               subTier={subTier}
               onShowPaywall={() => setShowPaywall(true)}
+              onManageSubscription={handleManageSubscription}
               onVersionTap={handleVersionTap}
               settingsTapCount={settingsTapCount}
               showSettingsDebug={showSettingsDebug}
@@ -1235,8 +1367,8 @@ export default function App() {
                     <View style={styles.timelineRow}>
                       <View style={styles.timelineDot} />
                       <View style={styles.timelineTextCol}>
-                        <Text style={styles.timelineStepTitle}>Day 5: Friendly Reminder</Text>
-                        <Text style={styles.timelineStepDesc}>Apple sends a reminder notification before your free trial wraps up.</Text>
+                        <Text style={styles.timelineStepTitle}>Before Day 7: Full Control</Text>
+                        <Text style={styles.timelineStepDesc}>Manage or cancel anytime in iOS Settings → Apple Account → Subscriptions.</Text>
                       </View>
                     </View>
                     
@@ -1256,8 +1388,8 @@ export default function App() {
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>🎧</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>In-Ear Audio Ghost Pacer</Text>
-                        <Text style={styles.benefitItem}>Race against your personal best (PR) with live audio split cues ("1.2s ahead of PR"). Keep your phone pocketed.</Text>
+                        <Text style={styles.benefitTitle}>Ghost Pacer & Audio Splits</Text>
+                        <Text style={styles.benefitItem}>Race against your personal best (PR) or negative splits with live audio cues and Lock Screen pace alerts.</Text>
                       </View>
                     </View>
 
@@ -1445,29 +1577,76 @@ export default function App() {
 
                     <View style={styles.card}>
                       <Text style={styles.cardTitle}>Advanced Metrics</Text>
-                      <View style={styles.statsRow}>
-                        <View style={styles.statBox}>
-                          <Text style={styles.statLabel}>Cadence</Text>
-                          <Text style={styles.statValue}>{Math.round(selectedWorkout.cadence)} spm</Text>
+                      {selectedWorkout.mode === 'indoor' ? (
+                        <View style={styles.statsRow}>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>Cadence</Text>
+                            <Text style={styles.statValue}>
+                              {selectedWorkout.cadence > 0 ? `${Math.round(selectedWorkout.cadence)} spm` : '—'}
+                            </Text>
+                          </View>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>Stride</Text>
+                            <Text style={styles.statValue}>
+                              {selectedWorkout.strideLength > 0 ? `${selectedWorkout.strideLength.toFixed(2)} m` : '—'}
+                            </Text>
+                          </View>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>Displ. Drift</Text>
+                            <Text style={styles.statValue}>{selectedWorkout.yawDrift.toFixed(1)} m</Text>
+                          </View>
                         </View>
-                        <View style={styles.statBox}>
-                          <Text style={styles.statLabel}>Stride</Text>
-                          <Text style={styles.statValue}>{selectedWorkout.strideLength.toFixed(2)} m</Text>
+                      ) : (
+                        <View style={styles.statsRow}>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>Avg Lap</Text>
+                            <Text style={styles.statValue}>
+                              {selectedWorkout.totalLaps > 0
+                                ? formatDuration(
+                                    Math.round(
+                                      (selectedWorkout.endTime - selectedWorkout.startTime) /
+                                        1000 /
+                                        selectedWorkout.totalLaps
+                                    )
+                                  )
+                                : '—'}
+                            </Text>
+                          </View>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>Avg Pace</Text>
+                            <Text style={styles.statValue}>
+                              {(() => {
+                                let distM = 0;
+                                for (let i = 1; i < selectedWorkoutPath.length; i++) {
+                                  distM += haversineDistance(selectedWorkoutPath[i - 1], selectedWorkoutPath[i]);
+                                }
+                                const miles = distM / 1609.34;
+                                const durSec = Math.round((selectedWorkout.endTime - selectedWorkout.startTime) / 1000);
+                                if (miles <= 0.01 || durSec <= 0) return '—';
+                                return `${formatDuration(Math.round(durSec / miles))}/mi`;
+                              })()}
+                            </Text>
+                          </View>
+                          <View style={styles.statBox}>
+                            <Text style={styles.statLabel}>GPS Fixes</Text>
+                            <Text style={styles.statValue}>{selectedWorkoutPath.length}</Text>
+                          </View>
                         </View>
-                        <View style={styles.statBox}>
-                          <Text style={styles.statLabel}>Displ. Drift</Text>
-                          <Text style={styles.statValue}>{selectedWorkout.yawDrift.toFixed(1)} m</Text>
-                        </View>
-                      </View>
+                      )}
                     </View>
 
                     {/* Free Viral Social Story Card Share */}
                     <Pressable
                       onPress={() => {
                         const durSec = Math.max(1, Math.round((selectedWorkout.endTime - selectedWorkout.startTime) / 1000));
-                        const avg = Math.round(durSec / Math.max(1, selectedWorkout.totalLaps));
-                        const splits: number[] = [];
-                        for (let i = 0; i < selectedWorkout.totalLaps; i++) splits.push(avg);
+                        const savedLaps = getWorkoutLaps(selectedWorkout.id);
+                        const splits: number[] =
+                          savedLaps.length > 0
+                            ? savedLaps.map((l) => Math.round(l.durationSeconds))
+                            : Array.from(
+                                { length: selectedWorkout.totalLaps },
+                                () => Math.round(durSec / Math.max(1, selectedWorkout.totalLaps))
+                              );
 
                         let distMiles = 0;
                         if (selectedWorkout.mode === 'outdoor') {
@@ -1685,7 +1864,8 @@ function SetupCard(props: {
   ghostMode: GhostMode;
   onGhostModeChange: (mode: GhostMode) => void;
   ghostTargetSec: number;
-  onGhostTargetSecChange: (sec: number) => void;
+  ghostTargetInput: string;
+  onGhostTargetInputChange: (v: string) => void;
   prLapSeconds: number | null;
 }) {
   let gpsStatusComponent = null;
@@ -1823,28 +2003,62 @@ function SetupCard(props: {
         </View>
 
         {props.ghostMode === 'pr_ghost' && (
-          <Text style={styles.ghostHintText}>
-            🔥 Racing against your PR: {props.prLapSeconds ? formatDuration(props.prLapSeconds) : '1:30'}/lap
-          </Text>
+          props.prLapSeconds ? (
+            <Text style={styles.ghostHintText}>
+              🔥 Racing against your PR: {formatDuration(props.prLapSeconds)}/lap
+            </Text>
+          ) : (
+            <View>
+              <Text style={styles.ghostHintText}>
+                ℹ️ No PR recorded yet — enter a starter lap target below (your first session will establish your PR):
+              </Text>
+              <View style={styles.ghostTargetInputRow}>
+                <Text style={styles.ghostTargetLabel}>Starter target (sec / lap):</Text>
+                <TextInput
+                  value={props.ghostTargetInput}
+                  onChangeText={props.onGhostTargetInputChange}
+                  keyboardType="number-pad"
+                  style={styles.ghostInput}
+                  placeholder="90"
+                  placeholderTextColor="#6b7280"
+                  maxLength={4}
+                />
+              </View>
+            </View>
+          )
         )}
         {props.ghostMode === 'manual_target' && (
           <View style={styles.ghostTargetInputRow}>
             <Text style={styles.ghostTargetLabel}>Target seconds / lap:</Text>
             <TextInput
-              value={String(props.ghostTargetSec)}
-              onChangeText={(v) => props.onGhostTargetSecChange(parseInt(v, 10) || 90)}
+              value={props.ghostTargetInput}
+              onChangeText={props.onGhostTargetInputChange}
               keyboardType="number-pad"
               style={styles.ghostInput}
               placeholder="90"
               placeholderTextColor="#6b7280"
-              maxLength={3}
+              maxLength={4}
             />
           </View>
         )}
         {props.ghostMode === 'negative_split' && (
-          <Text style={styles.ghostHintText}>
-            📈 Progressive strategy: 2% faster on each subsequent lap!
-          </Text>
+          <View>
+            <View style={styles.ghostTargetInputRow}>
+              <Text style={styles.ghostTargetLabel}>Lap 1 start target (sec):</Text>
+              <TextInput
+                value={props.ghostTargetInput}
+                onChangeText={props.onGhostTargetInputChange}
+                keyboardType="number-pad"
+                style={styles.ghostInput}
+                placeholder="90"
+                placeholderTextColor="#6b7280"
+                maxLength={4}
+              />
+            </View>
+            <Text style={styles.ghostHintText}>
+              📈 2% faster each lap: Lap 1 {formatDuration(props.ghostTargetSec)} → Lap 2 {formatDuration(Math.round(props.ghostTargetSec * 0.98))} → Lap 3 {formatDuration(Math.round(props.ghostTargetSec * 0.96))}
+            </Text>
+          </View>
         )}
       </View>
 
@@ -1898,6 +2112,7 @@ function RunningCard(props: {
   onReset: () => void;
   startTs: number | null;
   elapsedSeconds: number;
+  currentLapElapsedSeconds: number;
   isPaused: boolean;
   gpsPath: GeoPoint[];
   pointA: GeoPoint | null;
@@ -1910,6 +2125,7 @@ function RunningCard(props: {
   onMapTypeToggle: () => void;
   ghostMode?: GhostMode;
   ghostState?: any;
+  ghostConfig?: GhostPacerConfig;
   targetLapSeconds?: number;
 }) {
   const walkAnim = useRef(new Animated.Value(0)).current;
@@ -1984,7 +2200,8 @@ function RunningCard(props: {
         <GhostPacerHUD
           ghostMode={props.ghostMode}
           ghostState={props.ghostState}
-          lapElapsedSeconds={props.elapsedSeconds}
+          ghostConfig={props.ghostConfig}
+          lapElapsedSeconds={props.currentLapElapsedSeconds}
           currentLap={props.count}
           targetLapSeconds={props.targetLapSeconds}
         />
@@ -2263,12 +2480,9 @@ function MetricsInfoModal(props: {
             </View>
 
             <View style={styles.infoSection}>
-              <Text style={styles.infoSecTitle}>📏 Stride Length</Text>
+              <Text style={styles.infoSecTitle}>📏 Stride Length & Outdoor Pace</Text>
               <Text style={styles.infoSecDesc}>
-                Indoors, we assume a standard baseline of 0.75 meters. Outdoors, we calculate your actual stride length dynamically using GPS location change per step:
-              </Text>
-              <Text style={styles.formulaText}>
-                Stride = GPS Distance / Total Steps
+                Indoors, Orbit estimates distance using a 0.75m baseline stride and accelerometer step count. Outdoors, distance and average pace are measured directly from GPS coordinates.
               </Text>
             </View>
 
@@ -2286,15 +2500,17 @@ function MetricsInfoModal(props: {
               </Text>
             </View>
 
-            <View style={styles.infoSection}>
-              <Text style={styles.infoSecTitle}>💾 Offline Resiliency & Strava Sync</Text>
-              <Text style={styles.infoSecDesc}>
-                Every workout session, lap split, and GPS coordinate is saved locally into your device's high-speed SQLite database before any network call. If you train in remote areas, indoor basements, or airplane mode without cellular data:
-              </Text>
-              <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>100% Local Persistence</Text>: No workout is ever lost due to bad internet.</Text>
-              <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>No Manual Tokens</Text>: Strava sync uses standard secure OAuth authorization with automated background token refreshing.</Text>
-              <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>1-Tap Delayed Upload</Text>: When you return to Wi-Fi, open History and tap "Upload to Strava" or generate your Social Story Card.</Text>
-            </View>
+            {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && (
+              <View style={styles.infoSection}>
+                <Text style={styles.infoSecTitle}>💾 Offline Resiliency & Strava Sync</Text>
+                <Text style={styles.infoSecDesc}>
+                  Every workout session, lap split, and GPS coordinate is saved locally into your device's high-speed SQLite database before any network call. If you train in remote areas, indoor basements, or airplane mode without cellular data:
+                </Text>
+                <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>100% Local Persistence</Text>: No workout is ever lost due to bad internet.</Text>
+                <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>No Manual Tokens</Text>: Strava sync uses standard secure OAuth authorization with automated background token refreshing.</Text>
+                <Text style={styles.bulletText}>• <Text style={{fontWeight: 'bold'}}>1-Tap Delayed Upload</Text>: When you return to Wi-Fi, open History and tap "Upload to Strava" or generate your Social Story Card.</Text>
+              </View>
+            )}
           </ScrollView>
 
           <Pressable onPress={props.onClose} style={[styles.primaryButton, { marginTop: 16, width: '100%' }]}>
@@ -2398,6 +2614,7 @@ function SettingsScreen(props: {
   isPremium: boolean;
   subTier: string;
   onShowPaywall: () => void;
+  onManageSubscription: () => void;
   onVersionTap: () => void;
   settingsTapCount: number;
   showSettingsDebug: boolean;
@@ -2589,7 +2806,7 @@ function SettingsScreen(props: {
           </Pressable>
         )}
         {props.isPremium && (
-          <Pressable onPress={props.onShowPaywall} style={[styles.settingsUpgradeBtn, { backgroundColor: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
+          <Pressable onPress={props.onManageSubscription} style={[styles.settingsUpgradeBtn, { backgroundColor: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
             <Text style={[styles.settingsUpgradeBtnText, { color: '#10b981' }]}>Manage Subscription</Text>
           </Pressable>
         )}
@@ -3685,19 +3902,29 @@ const styles = StyleSheet.create({
     height: 150,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    justifyContent: 'space-between',
+    justifyContent: 'space-around',
     backgroundColor: '#030712',
     borderRadius: 12,
     padding: 16,
     marginTop: 8,
   },
+  chartBarCol: {
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
   chartBar: {
-    width: 32,
+    width: 34,
     backgroundColor: '#8b5cf6',
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'flex-end',
     paddingBottom: 4,
+  },
+  chartBarLabel: {
+    color: '#94a3b8',
+    fontSize: 10,
+    fontWeight: '600',
   },
   chartBarText: {
     color: '#ffffff',

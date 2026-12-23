@@ -1,10 +1,16 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { GhostMode, GhostPacerState } from '../logic/ghostPacer';
+import {
+  GhostMode,
+  GhostPacerConfig,
+  GhostPacerState,
+  calculateLapTarget,
+} from '../logic/ghostPacer';
 
 interface GhostPacerHUDProps {
   ghostMode: GhostMode;
   ghostState: GhostPacerState | null;
+  ghostConfig?: GhostPacerConfig;
   lapElapsedSeconds: number;
   currentLap: number;
   targetLapSeconds?: number;
@@ -13,6 +19,7 @@ interface GhostPacerHUDProps {
 export default function GhostPacerHUD({
   ghostMode,
   ghostState,
+  ghostConfig,
   lapElapsedSeconds,
   currentLap,
   targetLapSeconds = 90,
@@ -29,14 +36,28 @@ export default function GhostPacerHUD({
     ? '👑 Negative Split Strategy'
     : '🎯 Target Pacer';
 
-  const expectedSec = ghostState?.expectedLapSeconds ?? targetLapSeconds;
-  const delta = ghostState ? ghostState.splitDeltaSeconds : lapElapsedSeconds - expectedSec;
+  const activeLapNumber = currentLap + 1;
+  const activeTargetSec = ghostConfig
+    ? calculateLapTarget(activeLapNumber, ghostConfig)
+    : targetLapSeconds;
+
+  const hasCompletedLap = ghostState !== null && currentLap > 0;
+  const delta = hasCompletedLap ? ghostState.splitDeltaSeconds : lapElapsedSeconds - activeTargetSec;
   const isAhead = delta <= 0;
   const absDelta = Math.abs(delta);
 
   const deltaMins = Math.floor(absDelta / 60);
   const deltaSecs = Math.floor(absDelta % 60);
   const deltaFormatted = `${deltaMins < 10 ? '0' : ''}${deltaMins}:${deltaSecs < 10 ? '0' : ''}${deltaSecs}`;
+
+  const curLapMins = Math.floor(lapElapsedSeconds / 60);
+  const curLapSecs = Math.floor(lapElapsedSeconds % 60);
+  const curLapFormatted = `${curLapMins < 10 ? '0' : ''}${curLapMins}:${curLapSecs < 10 ? '0' : ''}${curLapSecs}`;
+
+  // Visual track: ghost sits at 100% of expected lap time (rendered at 75% width);
+  // runner progresses linearly from 2% -> 92% as current lap time advances.
+  const progressRatio = lapElapsedSeconds / Math.max(1, activeTargetSec);
+  const runnerLeftPct = Math.min(92, Math.max(2, progressRatio * 75));
 
   return (
     <View style={styles.container}>
@@ -45,46 +66,51 @@ export default function GhostPacerHUD({
           <Text style={styles.badgeText}>{modeLabel}</Text>
         </View>
         <Text style={styles.targetLapText}>
-          Target: {Math.floor(expectedSec / 60)}:{(expectedSec % 60) < 10 ? '0' : ''}{expectedSec % 60}/lap
+          Lap {activeLapNumber} Target: {Math.floor(activeTargetSec / 60)}:{(activeTargetSec % 60) < 10 ? '0' : ''}{Math.round(activeTargetSec % 60)}
         </Text>
       </View>
 
       <View style={styles.mainDeltaRow}>
         <View style={styles.deltaBox}>
-          <Text style={styles.deltaSubLabel}>LIVE SPLIT DELTA</Text>
+          <Text style={styles.deltaSubLabel}>
+            {hasCompletedLap ? `LAST LAP SPLIT (LAP ${ghostState.currentLap})` : `LAP ${activeLapNumber} PACE DELTA`}
+          </Text>
           <Text style={[styles.deltaValue, isAhead ? styles.deltaAhead : styles.deltaBehind]}>
             {isAhead ? `-${deltaFormatted}` : `+${deltaFormatted}`}
+          </Text>
+          <Text style={styles.currentLapTimer}>
+            Current Lap: {curLapFormatted}
           </Text>
         </View>
         <View style={styles.statusBadge}>
           <Text style={styles.statusEmoji}>{isAhead ? '⚡ Ahead' : '🐢 Behind'}</Text>
           <Text style={[styles.statusText, isAhead ? styles.textAhead : styles.textBehind]}>
-            {isAhead ? 'Crushing it!' : 'Pick up pace'}
+            {isAhead ? 'On / Ahead of pace' : 'Pick up pace'}
           </Text>
         </View>
       </View>
 
-      {/* Visual Runner vs Ghost Race Track */}
+      {/* Visual Runner vs Ghost Race Track (resets each lap) */}
       <View style={styles.trackContainer}>
         <View style={styles.trackBar}>
           <View
             style={[
               styles.runnerAvatar,
               {
-                left: `${Math.min(92, Math.max(2, (lapElapsedSeconds / Math.max(1, expectedSec)) * 50))}%`,
+                left: `${runnerLeftPct}%`,
               },
             ]}
           >
             <Text style={styles.avatarText}>🏃</Text>
           </View>
-          <View style={[styles.ghostAvatar, { left: '50%' }]}>
+          <View style={[styles.ghostAvatar, { left: '75%' }]}>
             <Text style={styles.avatarText}>👻</Text>
           </View>
         </View>
         <View style={styles.trackLabels}>
-          <Text style={styles.trackLabelText}>Start</Text>
-          <Text style={styles.trackLabelCenter}>Ghost Mark</Text>
-          <Text style={styles.trackLabelText}>Finish</Text>
+          <Text style={styles.trackLabelText}>Lap Start</Text>
+          <Text style={styles.trackLabelCenter}>Target Mark</Text>
+          <Text style={styles.trackLabelText}>Over</Text>
         </View>
       </View>
     </View>
@@ -152,6 +178,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.5,
+  },
+  currentLapTimer: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   deltaAhead: {
     color: '#10b981', // Glowing Green

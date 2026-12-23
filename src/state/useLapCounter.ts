@@ -31,6 +31,7 @@ import {
   createInitialOutdoorState,
   DEFAULT_OUTDOOR_CONFIG,
   GeoPoint,
+  haversineDistance,
   OutdoorDetectorConfig,
   OutdoorDetectorState,
   outdoorReducer,
@@ -49,14 +50,15 @@ import {
   unregisterBackgroundTask,
 } from '../services/backgroundTask';
 import * as Speech from 'expo-speech';
-import { getSettingSync, saveSettingSync } from '../services/database';
+import { getSettingSync, saveSettingSync, DBWorkoutLap } from '../services/database';
 import {
   GhostMode,
   GhostPacerConfig,
   GhostPacerState,
   evaluateGhostPacer,
-  calculateLapTarget,
 } from '../logic/ghostPacer';
+
+export type RecordedLapSplit = Omit<DBWorkoutLap, 'workoutId'>;
 
 const KEEP_AWAKE_TAG = 'lap-counter-session';
 const TICK_INTERVAL_MS = 1000;
@@ -110,7 +112,12 @@ export function useLapCounter() {
   const [voiceCuesEnabled, setVoiceCuesEnabled] = useState(() => getSettingSync('voiceCuesEnabled', 'true') === 'true');
   const [ghostConfig, setGhostConfig] = useState<GhostPacerConfig>({ mode: 'none' });
   const [ghostState, setGhostState] = useState<GhostPacerState | null>(null);
+  const [lapSplits, setLapSplits] = useState<RecordedLapSplit[]>([]);
+  const [currentLapElapsedSeconds, setCurrentLapElapsedSeconds] = useState(0);
   const lastLapTsRef = useRef<number | null>(null);
+  const lastLapStepsRef = useRef<number>(0);
+  const lastLapPathIdxRef = useRef<number>(0);
+  const lapSplitsRef = useRef<RecordedLapSplit[]>([]);
 
   const handleSetVoiceCuesEnabled = useCallback((val: boolean) => {
     setVoiceCuesEnabled(val);
@@ -195,6 +202,22 @@ export function useLapCounter() {
       
       const elapsed = Number(getSettingSync('active_outdoor_elapsed_seconds', '0'));
       setElapsedSeconds(elapsed);
+
+      const splitsStr = getSettingSync('active_outdoor_lap_splits', '[]');
+      const parsedSplits: RecordedLapSplit[] = JSON.parse(splitsStr);
+      lapSplitsRef.current = parsedSplits;
+      setLapSplits(parsedSplits);
+
+      const lastLapTs = Number(getSettingSync('active_outdoor_last_lap_ts', '0'));
+      if (lastLapTs > 0) {
+        lastLapTsRef.current = lastLapTs;
+        setCurrentLapElapsedSeconds(Math.max(0, Math.floor((Date.now() - lastLapTs) / 1000)));
+      }
+
+      const ghostStateStr = getSettingSync('active_outdoor_ghost_state', '');
+      if (ghostStateStr) {
+        setGhostState(JSON.parse(ghostStateStr));
+      }
       
       const paused = getSettingSync('active_outdoor_is_paused', 'false') === 'true';
       setIsPaused(paused);
@@ -213,6 +236,17 @@ export function useLapCounter() {
       outdoorDispatch({ type: 'sync_state', state: eventData.outdoorState });
       setGpsPath(eventData.gpsPath);
       setElapsedSeconds(eventData.elapsedSeconds);
+      if (Array.isArray(eventData.lapSplits)) {
+        lapSplitsRef.current = eventData.lapSplits;
+        setLapSplits(eventData.lapSplits);
+      }
+      if (typeof eventData.lastLapTs === 'number' && eventData.lastLapTs > 0) {
+        lastLapTsRef.current = eventData.lastLapTs;
+        setCurrentLapElapsedSeconds(Math.max(0, Math.floor((Date.now() - eventData.lastLapTs) / 1000)));
+      }
+      if (eventData.ghostState) {
+        setGhostState(eventData.ghostState);
+      }
     });
 
     return () => {
@@ -333,6 +367,11 @@ export function useLapCounter() {
     saveSettingSync('active_outdoor_paused_ms', '');
     saveSettingSync('active_outdoor_is_paused', '');
     saveSettingSync('active_outdoor_elapsed_seconds', '');
+    saveSettingSync('active_outdoor_lap_splits', '');
+    saveSettingSync('active_outdoor_last_lap_ts', '');
+    saveSettingSync('active_outdoor_last_lap_path_idx', '');
+    saveSettingSync('active_outdoor_ghost_config', '');
+    saveSettingSync('active_outdoor_ghost_state', '');
 
     const isTesting = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
     if (locationHandleRef.current && (options?.forceStopGps || isTesting)) {
@@ -440,7 +479,13 @@ export function useLapCounter() {
   }, [activeState.phase, mode]);
 
   const start = useCallback(
-    async (config?: StartConfig & { isPremium?: boolean; gpsModePremiumGated?: boolean }) => {
+    async (
+      config?: StartConfig & {
+        isPremium?: boolean;
+        gpsModePremiumGated?: boolean;
+        maxFreeLaps?: number;
+      }
+    ) => {
       if (startingRef.current) return;
       startingRef.current = true;
       errorRef.current = null;
@@ -485,12 +530,19 @@ export function useLapCounter() {
       };
       setGhostConfig(currentGhostCfg);
       setGhostState(null);
-      lastLapTsRef.current = Date.now();
+      lapSplitsRef.current = [];
+      setLapSplits([]);
+      setCurrentLapElapsedSeconds(0);
+      const startNow = Date.now();
+      lastLapTsRef.current = startNow;
+      lastLapStepsRef.current = 0;
+      lastLapPathIdxRef.current = 0;
 
-      // Gating check: clamp target laps to max 5 on Free tier
+      // Gating check: clamp target laps to configured free limit on Free tier
+      const freeLapCap = config?.maxFreeLaps ?? 5;
       let targetLaps = config?.targetLaps ?? (requestedMode === 'indoor' ? DEFAULT_CONFIG.targetLaps : DEFAULT_OUTDOOR_CONFIG.targetLaps);
       if (!isPremium) {
-        targetLaps = Math.min(targetLaps, 5);
+        targetLaps = Math.min(targetLaps, freeLapCap);
       }
 
       const modifiedConfig = {
@@ -498,7 +550,7 @@ export function useLapCounter() {
         targetLaps,
       };
 
-      setSessionStartTs(Date.now());
+      setSessionStartTs(startNow);
       setSessionEndTs(null);
       setElapsedSeconds(0);
 
@@ -584,10 +636,15 @@ export function useLapCounter() {
           // Save session state to database settings for background task to read
           saveSettingSync('active_outdoor_detector_state', JSON.stringify(nextState));
           saveSettingSync('active_outdoor_gps_path', JSON.stringify([]));
-          saveSettingSync('active_outdoor_start_ts', String(Date.now()));
+          saveSettingSync('active_outdoor_start_ts', String(startNow));
           saveSettingSync('active_outdoor_paused_ms', '0');
           saveSettingSync('active_outdoor_is_paused', 'false');
           saveSettingSync('active_outdoor_elapsed_seconds', '0');
+          saveSettingSync('active_outdoor_lap_splits', JSON.stringify([]));
+          saveSettingSync('active_outdoor_last_lap_ts', String(startNow));
+          saveSettingSync('active_outdoor_last_lap_path_idx', '0');
+          saveSettingSync('active_outdoor_ghost_config', JSON.stringify(currentGhostCfg));
+          saveSettingSync('active_outdoor_ghost_state', '');
 
           // Initialize local state
           outdoorDispatch({
@@ -644,7 +701,12 @@ export function useLapCounter() {
     setSessionStartTs(null);
     setSessionEndTs(null);
     setElapsedSeconds(0);
+    setCurrentLapElapsedSeconds(0);
+    lapSplitsRef.current = [];
+    setLapSplits([]);
     lastLapTsRef.current = null;
+    lastLapStepsRef.current = 0;
+    lastLapPathIdxRef.current = 0;
     setGhostState(null);
     await teardown();
     await cancelAllNotifications();
@@ -662,12 +724,16 @@ export function useLapCounter() {
     if (isRunning && sessionStartTs) {
       clockTimer = setInterval(() => {
         if (!isPausedRef.current) {
-          const elapsed = Date.now() - sessionStartTs - totalPausedMsRef.current;
+          const now = Date.now();
+          const elapsed = now - sessionStartTs - totalPausedMsRef.current;
           setElapsedSeconds(Math.floor(elapsed / 1000));
+          const lapRef = lastLapTsRef.current ?? sessionStartTs;
+          setCurrentLapElapsedSeconds(Math.max(0, Math.floor((now - lapRef) / 1000)));
         }
       }, 1000);
     } else if (activeState.phase === 'idle') {
       setElapsedSeconds(0);
+      setCurrentLapElapsedSeconds(0);
     }
     return () => {
       if (clockTimer) clearInterval(clockTimer);
@@ -687,10 +753,42 @@ export function useLapCounter() {
       }
       void lapHaptic();
 
-      // Ghost Pacer live delta evaluation
+      // Ghost Pacer live delta evaluation & real per-lap split capture
       const now = Date.now();
-      const lapDuration = lastLapTsRef.current ? Math.max(1, Math.round((now - lastLapTsRef.current) / 1000)) : (elapsedSeconds || 1);
-      lastLapTsRef.current = now;
+      const existingSplit = lapSplitsRef.current.find((s) => s.lapNumber === activeState.count);
+      const lapDuration = existingSplit
+        ? existingSplit.durationSeconds
+        : lastLapTsRef.current
+        ? Math.max(1, Math.round((now - lastLapTsRef.current) / 1000))
+        : (elapsedSeconds || 1);
+
+      if (!existingSplit) {
+        lastLapTsRef.current = now;
+        setCurrentLapElapsedSeconds(0);
+
+        const cumulativeSteps = mode === 'indoor' ? (activeState as DetectorState).steps || 0 : 0;
+        const lapStepsDelta = Math.max(0, cumulativeSteps - lastLapStepsRef.current);
+        lastLapStepsRef.current = cumulativeSteps;
+
+        let lapDistanceM = 0;
+        if (mode === 'outdoor' && gpsPath.length > 1) {
+          const startIdx = Math.max(0, lastLapPathIdxRef.current);
+          for (let i = startIdx + 1; i < gpsPath.length; i++) {
+            lapDistanceM += haversineDistance(gpsPath[i - 1], gpsPath[i]);
+          }
+          lastLapPathIdxRef.current = gpsPath.length - 1;
+        }
+
+        const newSplit: RecordedLapSplit = {
+          lapNumber: activeState.count,
+          durationSeconds: lapDuration,
+          steps: lapStepsDelta,
+          distanceMeters: Number(lapDistanceM.toFixed(1)),
+          timestamp: now,
+        };
+        lapSplitsRef.current = [...lapSplitsRef.current, newSplit];
+        setLapSplits(lapSplitsRef.current);
+      }
 
       let coachCueText: string | null = null;
       if (ghostConfig.mode !== 'none') {
@@ -717,7 +815,7 @@ export function useLapCounter() {
         }
       }
     }
-  }, [activeState.count, mode, voiceCuesEnabled, elapsedSeconds, ghostConfig]);
+  }, [activeState.count, activeState, mode, voiceCuesEnabled, elapsedSeconds, ghostConfig, gpsPath]);
 
   useEffect(() => {
     if (prevPhaseRef.current === 'calibrating' && activeState.phase === 'armed') {
@@ -747,6 +845,11 @@ export function useLapCounter() {
       saveSettingSync('active_outdoor_paused_ms', '');
       saveSettingSync('active_outdoor_is_paused', '');
       saveSettingSync('active_outdoor_elapsed_seconds', '');
+      saveSettingSync('active_outdoor_lap_splits', '');
+      saveSettingSync('active_outdoor_last_lap_ts', '');
+      saveSettingSync('active_outdoor_last_lap_path_idx', '');
+      saveSettingSync('active_outdoor_ghost_config', '');
+      saveSettingSync('active_outdoor_ghost_state', '');
 
       const isTesting = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
       if (locationHandleRef.current && isTesting) {
@@ -805,5 +908,7 @@ export function useLapCounter() {
     ghostConfig,
     ghostState,
     setGhostConfig,
+    lapSplits,
+    currentLapElapsedSeconds,
   };
 }

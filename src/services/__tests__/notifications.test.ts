@@ -4,6 +4,7 @@ import {
   cancelAllNotifications,
   ensureNotificationPermission,
   installForegroundHandler,
+  notifyLapCompleted,
   notifyTargetReached,
 } from '../notifications';
 
@@ -162,5 +163,29 @@ describe('notifications.cancelAllNotifications', () => {
       Notifications.cancelAllScheduledNotificationsAsync as jest.Mock
     ).mockRejectedValueOnce(new Error('crash'));
     await expect(cancelAllNotifications()).resolves.toBeUndefined();
+  });
+});
+
+describe('notifications.notifyLapCompleted', () => {
+  beforeEach(() => {
+    NotificationsMock.__setPermission({
+      granted: true,
+      status: 'granted',
+      canAskAgain: false,
+    });
+  });
+
+  it('uses custom Ghost Pacer split cue body when provided', async () => {
+    await notifyLapCompleted(3, 10, 'Lap 3 complete. 4 seconds ahead of your PR!');
+    const queue = NotificationsMock.__getScheduledNotifications();
+    expect(queue.length).toBe(1);
+    expect(queue[0].content.body).toBe('Lap 3 complete. 4 seconds ahead of your PR!');
+  });
+
+  it('falls back to default lap count body when no custom body is provided', async () => {
+    await notifyLapCompleted(2, 5);
+    const queue = NotificationsMock.__getScheduledNotifications();
+    expect(queue.length).toBe(1);
+    expect(queue[0].content.body).toContain('Lap 2 of 5 complete');
   });
 });
