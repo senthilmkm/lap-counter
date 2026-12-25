@@ -141,8 +141,10 @@ const localPricingConfig = require('./pricing.json');
 export default function App() {
   const sub = useSubscription();
   const isTesting = typeof process !== 'undefined' && process.env.NODE_ENV === 'test';
+  const canSimulateSubscription = (typeof __DEV__ !== 'undefined' && __DEV__) || isTesting;
   const [debugSubTier, setDebugSubTier] = useState<'free' | 'monthly' | 'annual'>('free');
-  const subTier = debugSubTier !== 'free' ? debugSubTier : sub.subTier;
+  const effectiveDebugTier = canSimulateSubscription ? debugSubTier : 'free';
+  const subTier = effectiveDebugTier !== 'free' ? effectiveDebugTier : sub.subTier;
   const isPremium = subTier === 'monthly' || subTier === 'annual' || isTesting;
   const { buyPackage, restore } = sub;
 
@@ -648,6 +650,11 @@ export default function App() {
         }
 
         saveWorkout(item, gpsPath, lapSplits).then(async () => {
+          // Increment monotonic lifetime completed workouts counter (never decremented on delete)
+          const prevLifetime = parseInt(getSettingSync('lifetime_completed_workouts', '0'), 10);
+          const nextLifetime = (Number.isFinite(prevLifetime) ? prevLifetime : 0) + 1;
+          saveSettingSync('lifetime_completed_workouts', String(nextLifetime));
+
           reloadHistory();
           // Auto-Sync to Apple Health (iOS Pro)
           if (Platform.OS === 'ios' && isPremium && appleHealthConnected && appleHealthAutoSync) {
@@ -685,6 +692,20 @@ export default function App() {
       return;
     }
     
+    // Gating check: Enforce lifetime free workouts quota (non-resettable even if history is deleted)
+    const maxFreeWorkouts = pricingConfig.features.maxFreeWorkouts ?? 5;
+    if (!isPremium && pricingConfig.features.paywallEnabled && maxFreeWorkouts > 0) {
+      const lifetimeDone = parseInt(getSettingSync('lifetime_completed_workouts', '0'), 10);
+      const effectiveCompleted = Math.max(
+        Number.isFinite(lifetimeDone) ? lifetimeDone : 0,
+        historyList.length
+      );
+      if (effectiveCompleted >= maxFreeWorkouts) {
+        openPaywall('workout_limit');
+        return;
+      }
+    }
+
     // Gating check: Restrict target laps to max limits for Free tier users (both indoor and outdoor modes)
     if (!isPremium && pricingConfig.features.paywallEnabled && parsed > pricingConfig.features.maxFreeLaps) {
       openPaywall('lap_limit');
@@ -1020,10 +1041,11 @@ export default function App() {
     () =>
       getPaywallCopy(paywallTrigger, {
         maxFreeLaps: pricingConfig.features.maxFreeLaps,
+        maxFreeWorkouts: pricingConfig.features.maxFreeWorkouts ?? 5,
         goal: onboardingGoal,
         completedLaps: state.count,
       }),
-    [paywallTrigger, pricingConfig.features.maxFreeLaps, onboardingGoal, state.count]
+    [paywallTrigger, pricingConfig.features.maxFreeLaps, pricingConfig.features.maxFreeWorkouts, onboardingGoal, state.count]
   );
 
   const activePlan: 'annual' | 'monthly' =
@@ -1503,6 +1525,7 @@ export default function App() {
               showSettingsDebug={showSettingsDebug}
               debugSubTier={debugSubTier}
               onDebugSubTierChange={(tier) => {
+                if (!canSimulateSubscription) return;
                 setDebugSubTier(tier);
                 sub.setIsPremium(tier !== 'free');
                 sub.setSubTier(tier);
@@ -3392,8 +3415,8 @@ function SettingsScreen(props: {
         </Pressable>
       </View>
 
-      {/* DEBUG PANEL (hidden until 7-tap unlocked) */}
-      {props.showSettingsDebug && (
+      {/* DEBUG PANEL (Subscription simulator strictly disabled in production builds) */}
+      {props.showSettingsDebug && ((typeof __DEV__ !== 'undefined' && __DEV__) || (typeof process !== 'undefined' && process.env.NODE_ENV === 'test')) && (
         <View style={styles.card}>
           <Text style={[styles.settingsSectionTitle, { color: '#f59e0b' }]}>🔧 Developer Debug Mode</Text>
           <Text style={styles.settingsDescription}>Simulate different subscription tiers for testing paywall behaviour.</Text>

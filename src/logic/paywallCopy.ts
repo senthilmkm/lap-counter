@@ -1,6 +1,7 @@
 export type PaywallTrigger =
   | 'onboarding'
   | 'lap_limit'
+  | 'workout_limit'
   | 'ghost_pacer'
   | 'analytics'
   | 'history'
@@ -28,11 +29,13 @@ export function getPaywallCopy(
   trigger: PaywallTrigger,
   options?: {
     maxFreeLaps?: number;
+    maxFreeWorkouts?: number;
     goal?: OnboardingGoal | null;
     completedLaps?: number;
   }
 ): PaywallCopy {
   const maxFreeLaps = options?.maxFreeLaps ?? 5;
+  const maxFreeWorkouts = options?.maxFreeWorkouts ?? 5;
   const goal = options?.goal ?? null;
   const completedLaps = options?.completedLaps ?? 0;
 
@@ -74,6 +77,14 @@ export function getPaywallCopy(
         badge: '🏃 UNLIMITED LAPS',
         title: `Go Beyond ${maxFreeLaps} Laps per Session`,
         subtitle: `Free sessions are capped at ${maxFreeLaps} laps. Start your 7-day free trial to track 10, 25, or 50+ laps.`,
+        dismissLabel: 'Not Now',
+      };
+
+    case 'workout_limit':
+      return {
+        badge: '🏆 FREE QUOTA COMPLETE',
+        title: `You’ve Completed ${maxFreeWorkouts} Free Workouts!`,
+        subtitle: 'Start your 7-day free trial ($0.00 due today) to continue tracking unlimited workouts, laps, and Apple Health rings.',
         dismissLabel: 'Not Now',
       };
 

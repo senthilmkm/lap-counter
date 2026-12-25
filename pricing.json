@@ -2,6 +2,7 @@
   "features": {
     "paywallEnabled": true,
     "maxFreeLaps": 5,
+    "maxFreeWorkouts": 5,
     "gpsModePremiumGated": false,
     "analyticsPremiumGated": true,
     "backgroundTaskPremiumGated": true,
