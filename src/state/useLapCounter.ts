@@ -60,6 +60,17 @@ import {
 
 export type RecordedLapSplit = Omit<DBWorkoutLap, 'workoutId'>;
 
+/** Free-tier guardrails for manual `-1` lap undo (prevents infinite free-session abuse). */
+export const FREE_MAX_LAP_UNDOS_PER_SESSION = 2;
+export const FREE_LAP_UNDO_WINDOW_MS = 30_000;
+
+export type AdjustLapResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: 'not_running' | 'at_zero' | 'free_undo_limit' | 'free_undo_window';
+    };
+
 const KEEP_AWAKE_TAG = 'lap-counter-session';
 const TICK_INTERVAL_MS = 1000;
 
@@ -114,6 +125,8 @@ export function useLapCounter() {
   const [ghostState, setGhostState] = useState<GhostPacerState | null>(null);
   const [lapSplits, setLapSplits] = useState<RecordedLapSplit[]>([]);
   const [currentLapElapsedSeconds, setCurrentLapElapsedSeconds] = useState(0);
+  const [freeUndosUsed, setFreeUndosUsed] = useState(0);
+  const freeUndosUsedRef = useRef(0);
   const lastLapTsRef = useRef<number | null>(null);
   const lastLapStepsRef = useRef<number>(0);
   const lastLapPathIdxRef = useRef<number>(0);
@@ -533,6 +546,8 @@ export function useLapCounter() {
       lapSplitsRef.current = [];
       setLapSplits([]);
       setCurrentLapElapsedSeconds(0);
+      freeUndosUsedRef.current = 0;
+      setFreeUndosUsed(0);
       const startNow = Date.now();
       lastLapTsRef.current = startNow;
       lastLapStepsRef.current = 0;
@@ -697,6 +712,61 @@ export function useLapCounter() {
     outdoorDispatch({ type: 'stop' });
   }, [teardown, activeState.phase]);
 
+  const adjustLap = useCallback(
+    (delta: 1 | -1, options?: { isPremium?: boolean }): AdjustLapResult => {
+      const isRunning = activeState.phase !== 'idle' && activeState.phase !== 'finished';
+      if (!isRunning) {
+        return { ok: false, reason: 'not_running' };
+      }
+
+      const now = Date.now();
+      const isPremium = options?.isPremium ?? false;
+
+      if (delta === -1) {
+        if (activeState.count <= 0) {
+          return { ok: false, reason: 'at_zero' };
+        }
+        if (!isPremium) {
+          if (freeUndosUsedRef.current >= FREE_MAX_LAP_UNDOS_PER_SESSION) {
+            return { ok: false, reason: 'free_undo_limit' };
+          }
+          const lastLapAt = activeState.lastLapAt ?? lastLapTsRef.current;
+          if (!lastLapAt || now - lastLapAt > FREE_LAP_UNDO_WINDOW_MS) {
+            return { ok: false, reason: 'free_undo_window' };
+          }
+          freeUndosUsedRef.current += 1;
+          setFreeUndosUsed(freeUndosUsedRef.current);
+        }
+
+        // Sync haptic/split trackers so the next real lap fires haptic & splits cleanly
+        lastHapticCount.current = Math.max(0, activeState.count - 1);
+        if (lapSplitsRef.current.length > 0 && lapSplitsRef.current[lapSplitsRef.current.length - 1].lapNumber === activeState.count) {
+          lapSplitsRef.current = lapSplitsRef.current.slice(0, -1);
+          setLapSplits(lapSplitsRef.current);
+        }
+      }
+
+      if (mode === 'indoor') {
+        indoorDispatch({ type: 'adjust_lap', delta, now });
+      } else {
+        const nextOutdoor = outdoorReducer(outdoorState, {
+          type: 'adjust_lap',
+          delta,
+          now,
+        });
+        saveSettingSync('active_outdoor_detector_state', JSON.stringify(nextOutdoor));
+        if (delta === -1) {
+          saveSettingSync('active_outdoor_lap_splits', JSON.stringify(lapSplitsRef.current));
+        }
+        outdoorDispatch({ type: 'sync_state', state: nextOutdoor });
+      }
+
+      void lapHaptic();
+      return { ok: true };
+    },
+    [activeState.phase, activeState.count, activeState.lastLapAt, mode, outdoorState]
+  );
+
   const reset = useCallback(async () => {
     setSessionStartTs(null);
     setSessionEndTs(null);
@@ -704,6 +774,8 @@ export function useLapCounter() {
     setCurrentLapElapsedSeconds(0);
     lapSplitsRef.current = [];
     setLapSplits([]);
+    freeUndosUsedRef.current = 0;
+    setFreeUndosUsed(0);
     lastLapTsRef.current = null;
     lastLapStepsRef.current = 0;
     lastLapPathIdxRef.current = 0;
@@ -911,5 +983,7 @@ export function useLapCounter() {
     setGhostConfig,
     lapSplits,
     currentLapElapsedSeconds,
+    adjustLap,
+    freeUndosUsed,
   };
 }

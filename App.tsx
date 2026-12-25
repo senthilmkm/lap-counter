@@ -243,6 +243,7 @@ export default function App() {
     setGhostConfig,
     lapSplits,
     currentLapElapsedSeconds,
+    adjustLap,
   } = useLapCounter();
 
   const [activeTab, setActiveTab] = useState<'workout' | 'history' | 'analytics' | 'settings'>('workout');
@@ -997,6 +998,30 @@ export default function App() {
                   ghostState={ghostState}
                   ghostConfig={ghostConfig}
                   targetLapSeconds={targetLapSeconds}
+                  onAdjustLap={(delta) => {
+                    const res = adjustLap(delta, { isPremium });
+                    if (!res.ok) {
+                      if (res.reason === 'free_undo_limit') {
+                        Alert.alert(
+                          'Free Undo Limit Reached',
+                          'Free sessions allow up to 2 lap undos to fix accidental double-counts. Upgrade to Orbit Pro for unlimited lap adjustments.',
+                          [
+                            { text: 'OK', style: 'cancel' },
+                            { text: 'Upgrade to Pro', onPress: () => openPaywall('lap_limit') },
+                          ]
+                        );
+                      } else if (res.reason === 'free_undo_window') {
+                        Alert.alert(
+                          'Undo Window Expired',
+                          'On the free tier, a lap can only be undone within 30 seconds of being counted. Upgrade to Orbit Pro for unlimited lap edits.',
+                          [
+                            { text: 'OK', style: 'cancel' },
+                            { text: 'Upgrade to Pro', onPress: () => openPaywall('lap_limit') },
+                          ]
+                        );
+                      }
+                    }
+                  }}
                 />
               )}
 
@@ -2219,6 +2244,7 @@ function RunningCard(props: {
   ghostState?: any;
   ghostConfig?: GhostPacerConfig;
   targetLapSeconds?: number;
+  onAdjustLap?: (delta: 1 | -1) => void;
 }) {
   const walkAnim = useRef(new Animated.Value(0)).current;
 
@@ -2286,6 +2312,25 @@ function RunningCard(props: {
       <Text style={styles.progressLabel}>
         {Math.round(props.progressPct * 100)}%
       </Text>
+
+      {/* Manual Lap Correction Controls (+1 / -1) */}
+      {props.onAdjustLap && (
+        <View style={styles.lapAdjustRow}>
+          <Pressable
+            onPress={() => props.onAdjustLap?.(-1)}
+            disabled={props.count <= 0}
+            style={[styles.lapAdjustBtn, props.count <= 0 && styles.lapAdjustBtnDisabled]}
+          >
+            <Text style={styles.lapAdjustBtnText}>−1 Lap</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => props.onAdjustLap?.(1)}
+            style={styles.lapAdjustBtn}
+          >
+            <Text style={styles.lapAdjustBtnText}>+1 Lap</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Ghost Pacer Live HUD */}
       {props.ghostMode && props.ghostMode !== 'none' && (
@@ -3579,6 +3624,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'right',
     marginTop: -8,
+  },
+  lapAdjustRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  lapAdjustBtn: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 41, 59, 0.9)',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  lapAdjustBtnDisabled: {
+    opacity: 0.4,
+  },
+  lapAdjustBtnText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '700',
   },
   statusText: {
     color: '#a7f3d0',

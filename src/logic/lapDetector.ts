@@ -107,6 +107,7 @@ export type DetectorInput = {
 export type DetectorAction =
   | { type: 'start'; config?: Partial<DetectorConfig> }
   | { type: 'tick'; input: DetectorInput }
+  | { type: 'adjust_lap'; delta: 1 | -1; now: number }
   | { type: 'stop' }
   | { type: 'reset' };
 
@@ -457,6 +458,32 @@ export function reducer(state: DetectorState, action: DetectorAction): DetectorS
         };
       }
       return { ...state, ...baseUpdate };
+    }
+
+    case 'adjust_lap': {
+      if (state.phase === 'idle' || state.phase === 'finished') {
+        return state;
+      }
+      const nextCount = Math.max(
+        0,
+        Math.min(state.config.targetLaps, state.count + action.delta)
+      );
+      if (nextCount === state.count) {
+        return state;
+      }
+      if (action.delta > 0) {
+        const finished = nextCount >= state.config.targetLaps;
+        return {
+          ...state,
+          count: nextCount,
+          lastLapAt: action.now,
+          phase: finished ? 'finished' : state.phase,
+        };
+      }
+      return {
+        ...state,
+        count: nextCount,
+      };
     }
 
     default:
