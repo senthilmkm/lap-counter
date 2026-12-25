@@ -73,5 +73,8 @@
       "!src/**/__mocks__/**"
     ]
   },
+  "overrides": {
+    "react-dom": "19.2.3"
+  },
   "private": true
 }
