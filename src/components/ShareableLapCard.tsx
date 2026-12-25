@@ -89,12 +89,27 @@ export default function ShareableLapCard({
                   <Text style={styles.metricLabel}>CALORIES</Text>
                   <Text style={styles.metricValue}>{calories} kcal</Text>
                 </View>
-                <View style={styles.metricItem}>
-                  <Text style={styles.metricLabel}>CADENCE</Text>
-                  <Text style={styles.metricValue}>
-                    {Math.round(workout.cadence || 160)} spm
-                  </Text>
-                </View>
+                {workout.cadence > 0 ? (
+                  <View style={styles.metricItem}>
+                    <Text style={styles.metricLabel}>CADENCE</Text>
+                    <Text style={styles.metricValue}>
+                      {Math.round(workout.cadence)} spm
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.metricItem}>
+                    <Text style={styles.metricLabel}>AVG LAP</Text>
+                    <Text style={styles.metricValue}>
+                      {(() => {
+                        const durSec = Math.max(1, Math.round((workout.endTime - workout.startTime) / 1000));
+                        const avgSec = workout.totalLaps > 0 ? Math.round(durSec / workout.totalLaps) : durSec;
+                        const m = Math.floor(avgSec / 60);
+                        const s = avgSec % 60;
+                        return `${m}:${s < 10 ? '0' : ''}${s}`;
+                      })()}
+                    </Text>
+                  </View>
+                )}
                 {distanceMiles !== undefined && distanceMiles > 0 ? (
                   <View style={styles.metricItem}>
                     <Text style={styles.metricLabel}>DISTANCE</Text>
@@ -123,30 +138,31 @@ export default function ShareableLapCard({
                 <View style={styles.splitsSection}>
                   <Text style={styles.splitsTitle}>LAP SPLIT BREAKDOWN</Text>
                   <View style={styles.splitsList}>
-                    {lapSplits.slice(0, 8).map((sec, idx) => {
-                      const mins = Math.floor(sec / 60);
-                      const s = sec % 60;
-                      const timeStr = `${mins}:${s < 10 ? '0' : ''}${s}`;
-                      return (
-                        <View key={idx} style={styles.splitRow}>
-                          <Text style={styles.splitIndex}>Lap {idx + 1}</Text>
-                          <View style={styles.splitBar}>
-                            <View
-                              style={[
-                                styles.splitBarFill,
-                                {
-                                  width: `${Math.min(
-                                    100,
-                                    Math.max(20, (sec / (lapSplits[0] || 60)) * 60)
-                                  )}%`,
-                                },
-                              ]}
-                            />
+                    {(() => {
+                      const visibleSplits = lapSplits.slice(0, 8);
+                      const maxSplit = Math.max(1, ...visibleSplits);
+                      return visibleSplits.map((rawSec, idx) => {
+                        const sec = Math.max(0, Math.round(rawSec));
+                        const mins = Math.floor(sec / 60);
+                        const s = sec % 60;
+                        const timeStr = `${mins}:${s < 10 ? '0' : ''}${s}`;
+                        const widthPct = Math.min(100, Math.max(15, Math.round((sec / maxSplit) * 100)));
+                        return (
+                          <View key={idx} style={styles.splitRow}>
+                            <Text style={styles.splitIndex}>Lap {idx + 1}</Text>
+                            <View style={styles.splitBar}>
+                              <View
+                                style={[
+                                  styles.splitBarFill,
+                                  { width: `${widthPct}%` },
+                                ]}
+                              />
+                            </View>
+                            <Text style={styles.splitTime}>{timeStr}</Text>
                           </View>
-                          <Text style={styles.splitTime}>{timeStr}</Text>
-                        </View>
-                      );
-                    })}
+                        );
+                      });
+                    })()}
                   </View>
                 </View>
               )}

@@ -1206,15 +1206,17 @@ export default function App() {
                     const workoutId = `workout_${sessionStartTs}`;
                     let workout = historyList.find((w) => w.id === workoutId);
                     if (!workout) {
+                      const totalStepsNow = mode === 'indoor' ? (state as DetectorState).steps || 0 : 0;
+                      const durNow = Math.max(1, elapsedSeconds);
                       workout = {
                         id: workoutId,
                         startTime: sessionStartTs || Date.now(),
                         endTime: sessionEndTs || Date.now(),
                         mode,
                         totalLaps: state.count,
-                        steps: mode === 'indoor' ? (state as DetectorState).steps || 0 : 0,
-                        cadence: 160,
-                        strideLength: 0.75,
+                        steps: totalStepsNow,
+                        cadence: totalStepsNow > 0 ? (totalStepsNow * 60) / durNow : 0,
+                        strideLength: totalStepsNow > 0 ? 0.75 : 0,
                         yawDrift: 0,
                       };
                     }
@@ -1406,7 +1408,7 @@ export default function App() {
                         return (
                           <View style={styles.chartMockContainer}>
                             {analytics.recentSessions.map((session) => {
-                              const barHeight = Math.max(24, Math.round((session.laps / maxLaps) * 105));
+                              const barHeight = Math.max(24, Math.round((session.laps / maxLaps) * 100));
                               return (
                                 <View key={session.id} style={styles.chartBarCol}>
                                   <View
@@ -2454,10 +2456,15 @@ function formatLocalTime(ts: number | null): string {
 }
 
 function formatDuration(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const mStr = minutes < 10 ? '0' + minutes : minutes;
-  const sStr = seconds < 10 ? '0' + seconds : seconds;
+  const safe = Math.max(0, Math.round(Number.isFinite(totalSeconds) ? totalSeconds : 0));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const mStr = minutes < 10 ? '0' + minutes : String(minutes);
+  const sStr = seconds < 10 ? '0' + seconds : String(seconds);
+  if (hours > 0) {
+    return `${hours}:${mStr}:${sStr}`;
+  }
   return `${mStr}:${sStr}`;
 }
 
@@ -4832,7 +4839,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   chartMockContainer: {
-    height: 150,
+    height: 168,
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-around',

@@ -44,7 +44,9 @@ export function generateSocialStoryText(data: SocialCardData): string {
   }
   
   text += `🔥 Calories: ${calories} kcal\n`;
-  text += `👟 Cadence: ${Math.round(workout.cadence)} spm\n`;
+  if (workout.cadence > 0) {
+    text += `👟 Cadence: ${Math.round(workout.cadence)} spm\n`;
+  }
 
   if (brokenRecords && brokenRecords.length > 0) {
     text += `🏆 NEW PERSONAL RECORD: ${brokenRecords.join(', ')}\n`;
