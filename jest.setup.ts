@@ -33,11 +33,27 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 
-// Mock expo-speech
+// Mock expo-speech (invokes onDone synchronously so voice-cue sessions release cleanly)
 jest.mock('expo-speech', () => ({
-  speak: jest.fn(),
+  speak: jest.fn((_text: string, options?: { onDone?: () => void }) => {
+    options?.onDone?.();
+  }),
   isSpeakingAsync: jest.fn(async () => false),
   stop: jest.fn(),
+}));
+
+// Mock expo-audio session APIs used by voice cues
+jest.mock('expo-audio', () => ({
+  setAudioModeAsync: jest.fn(async () => undefined),
+  setIsAudioActiveAsync: jest.fn(async () => undefined),
+}));
+
+// Mock expo-store-review
+jest.mock('expo-store-review', () => ({
+  isAvailableAsync: jest.fn(async () => true),
+  requestReview: jest.fn(async () => undefined),
+  hasAction: jest.fn(async () => true),
+  storeUrl: jest.fn(() => null),
 }));
 
 // Mock expo-sqlite with in-memory key-value store for settings table
@@ -100,6 +116,7 @@ jest.mock('react-native-purchases', () => ({
   default: {
     configure: jest.fn(),
     setLogLevel: jest.fn(),
+    enableAdServicesAttributionTokenCollection: jest.fn(async () => undefined),
     getCustomerInfo: jest.fn(async () => ({
       entitlements: { active: {} },
     })),

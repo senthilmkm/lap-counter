@@ -49,7 +49,7 @@ import {
   registerBackgroundTask,
   unregisterBackgroundTask,
 } from '../services/backgroundTask';
-import * as Speech from 'expo-speech';
+import { buildLapCueText, speakLapCue } from '../services/voiceCues';
 import { getSettingSync, saveSettingSync, DBWorkoutLap } from '../services/database';
 import {
   GhostMode,
@@ -801,21 +801,22 @@ export function useLapCounter() {
         coachCueText = evalState.coachCue;
       }
 
-      // Hands-Free Voice Splits (TTS) - Trigger for every completed lap including Lap 1
+      // Hands-Free Voice Splits (TTS) - Trigger for every completed lap including Lap 1.
+      // speakLapCue de-duplicates per session+lap so the background location task and
+      // this foreground effect never announce the same lap twice.
       if (voiceCuesEnabled && activeState.count > 0) {
-        if (coachCueText) {
-          Speech.speak(coachCueText, { language: 'en' });
-        } else {
-          const minutes = Math.floor(elapsedSeconds / 60);
-          const seconds = elapsedSeconds % 60;
-          const timeStr = minutes > 0 ? `${minutes} minutes and ${seconds} seconds` : `${seconds} seconds`;
-          Speech.speak(`Lap ${activeState.count} complete. Total time: ${timeStr}.`, {
-            language: 'en',
-          });
-        }
+        void speakLapCue({
+          sessionId: sessionStartTs,
+          lapNumber: activeState.count,
+          text: buildLapCueText({
+            lapNumber: activeState.count,
+            totalElapsedSeconds: elapsedSeconds,
+            coachCue: coachCueText,
+          }),
+        });
       }
     }
-  }, [activeState.count, activeState, mode, voiceCuesEnabled, elapsedSeconds, ghostConfig, gpsPath]);
+  }, [activeState.count, activeState, mode, voiceCuesEnabled, elapsedSeconds, ghostConfig, gpsPath, sessionStartTs]);
 
   useEffect(() => {
     if (prevPhaseRef.current === 'calibrating' && activeState.phase === 'armed') {

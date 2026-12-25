@@ -28,7 +28,27 @@ export async function initBilling(): Promise<void> {
     isInitialized = true;
   } catch (error) {
     console.warn('RevenueCat failed to initialize:', error);
+    return;
   }
+
+  // Collect the Apple Search Ads attribution token on iOS so RevenueCat can
+  // attribute trials, conversions, and cancellations to campaigns/keywords.
+  // Isolated so a failure here never affects purchases.
+  if (
+    Platform.OS === 'ios' &&
+    typeof Purchases.enableAdServicesAttributionTokenCollection === 'function'
+  ) {
+    try {
+      await Purchases.enableAdServicesAttributionTokenCollection();
+    } catch (attrError) {
+      console.warn('RevenueCat AdServices attribution failed:', attrError);
+    }
+  }
+}
+
+/** Test-only helper to reset billing initialization state between tests. */
+export function __resetBillingForTests(): void {
+  isInitialized = false;
 }
 
 /**

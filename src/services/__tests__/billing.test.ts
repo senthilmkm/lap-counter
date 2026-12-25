@@ -1,5 +1,52 @@
-import { getPackagePricingDetails } from '../billing';
-import { PurchasesPackage } from 'react-native-purchases';
+import { getPackagePricingDetails, initBilling, __resetBillingForTests } from '../billing';
+import Purchases, { PurchasesPackage } from 'react-native-purchases';
+import { Platform } from 'react-native';
+
+describe('billing service - initBilling Apple Search Ads attribution', () => {
+  const originalOS = Platform.OS;
+  const setOS = (os: string) => Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+
+  beforeEach(() => {
+    __resetBillingForTests();
+    jest.clearAllMocks();
+  });
+
+  afterAll(() => setOS(originalOS));
+
+  it('enables AdServices attribution token collection on iOS after configure', async () => {
+    setOS('ios');
+    await initBilling();
+    expect(Purchases.configure).toHaveBeenCalledTimes(1);
+    expect(Purchases.enableAdServicesAttributionTokenCollection).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not enable AdServices attribution on Android', async () => {
+    setOS('android');
+    await initBilling();
+    expect(Purchases.configure).toHaveBeenCalledTimes(1);
+    expect(Purchases.enableAdServicesAttributionTokenCollection).not.toHaveBeenCalled();
+  });
+
+  it('keeps billing initialized even if attribution collection fails', async () => {
+    setOS('ios');
+    (Purchases.enableAdServicesAttributionTokenCollection as jest.Mock).mockRejectedValueOnce(new Error('adservices'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(initBilling()).resolves.toBeUndefined();
+    // Second call is a no-op because initialization already succeeded
+    await initBilling();
+    expect(Purchases.configure).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('skips attribution when configure fails', async () => {
+    setOS('ios');
+    (Purchases.configure as jest.Mock).mockRejectedValueOnce(new Error('configure failed'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await initBilling();
+    expect(Purchases.enableAdServicesAttributionTokenCollection).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
 
 describe('billing service - getPackagePricingDetails', () => {
   it('returns default 7-day free trial fallback details for annual tier when pkg is undefined', () => {

@@ -3,7 +3,7 @@
     "name": "Orbit",
     "slug": "lap-counter",
     "scheme": "orbitapp",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -21,7 +21,8 @@
         "UIBackgroundModes": [
           "location",
           "fetch",
-          "processing"
+          "processing",
+          "audio"
         ],
         "BGTaskSchedulerPermittedIdentifiers": [
           "com.senth.lapcounter.background-scan"
@@ -87,7 +88,16 @@
       ],
       "expo-sqlite",
       "expo-sharing",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ],
     "extra": {
       "eas": {

@@ -8,6 +8,7 @@ import {
   haversineDistance,
 } from '../logic/outdoorLapDetector';
 import { notifyLapCompleted, notifyTargetReached } from './notifications';
+import { buildLapCueText, speakLapCue } from './voiceCues';
 import {
   GhostPacerConfig,
   GhostPacerState,
@@ -184,6 +185,21 @@ if (typeof TaskManager.defineTask === 'function') {
           void notifyTargetReached(state.count, target);
         } else {
           void notifyLapCompleted(state.count, target, latestGhostState?.coachCue ?? null);
+        }
+
+        // Locked-screen voice cue (iOS requires the `audio` UIBackgroundMode).
+        // De-duplicated against the foreground effect via session start + lap number.
+        const voiceEnabled = getSettingSync('voiceCuesEnabled', 'true') === 'true';
+        if (voiceEnabled) {
+          void speakLapCue({
+            sessionId: sessionStartTs > 0 ? sessionStartTs : null,
+            lapNumber: state.count,
+            text: buildLapCueText({
+              lapNumber: state.count,
+              totalElapsedSeconds: elapsed,
+              coachCue: latestGhostState?.coachCue ?? null,
+            }),
+          });
         }
       }
 

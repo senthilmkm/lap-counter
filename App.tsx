@@ -50,7 +50,9 @@ import {
 } from './src/services/stravaService';
 import { SocialCardData, shareWorkoutStory } from './src/services/shareService';
 import { FEATURE_FLAGS } from './src/config/features';
+import { maybeRequestStoreReview } from './src/services/storeReview';
 
+export const APP_VERSION = '1.0.2';
 const KEEP_AWAKE_TAG = 'lap-counter-session';
 const TICK_INTERVAL_MS = 1000;
 
@@ -722,13 +724,21 @@ export default function App() {
     );
   };
 
-  // Trigger alert once user completes all laps
+  // Trigger alert once user completes all laps; on dismiss, politely ask for a
+  // store rating (only from the 2nd completed workout, once per version).
   useEffect(() => {
     if (isFinished) {
       Alert.alert(
         '🎉 Session Complete!',
         `Congratulations! You completed all ${state.count} of ${target} laps. Nice work!`,
-        [{ text: 'Great!' }]
+        [
+          {
+            text: 'Great!',
+            onPress: () => {
+              void maybeRequestStoreReview(APP_VERSION);
+            },
+          },
+        ]
       );
     }
   }, [isFinished, target, state.count]);
@@ -2722,7 +2732,7 @@ function SettingsScreen(props: {
   onStravaAutoSyncToggle: (v: boolean) => void;
   onOpenStravaModal: () => void;
 }) {
-  const appVersion = '1.0.1';
+  const appVersion = APP_VERSION;
   const subLabel = props.subTier === 'annual' ? '👑 Orbit Pro (Annual)'
     : props.subTier === 'monthly' ? '⭐ Orbit Pro (Monthly)'
     : '🆓 Free Tier';
