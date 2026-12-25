@@ -7,6 +7,7 @@ export type PaywallTrigger =
   | 'exports'
   | 'post_workout'
   | 'strava'
+  | 'apple_health'
   | 'banner'
   | 'settings';
 
@@ -124,6 +125,14 @@ export function getPaywallCopy(
         badge: '🟠 STRAVA SYNC',
         title: 'Auto-Sync Workouts to Strava',
         subtitle: 'Upload completed sessions and GPS routes to Strava with 1 tap or automated background sync.',
+        dismissLabel: 'Not Now',
+      };
+
+    case 'apple_health':
+      return {
+        badge: '❤️ APPLE HEALTH SYNC',
+        title: 'Close Your Apple Fitness Rings Automatically',
+        subtitle: 'Sync completed lap workouts, distance, and active calories directly to Apple Health with Orbit Pro.',
         dismissLabel: 'Not Now',
       };
 

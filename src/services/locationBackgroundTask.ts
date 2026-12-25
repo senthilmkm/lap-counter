@@ -10,6 +10,10 @@ import {
 import { notifyLapCompleted, notifyTargetReached } from './notifications';
 import { buildLapCueText, speakLapCue } from './voiceCues';
 import {
+  updateWorkoutLiveActivity,
+  endWorkoutLiveActivity,
+} from './liveActivity';
+import {
   GhostPacerConfig,
   GhostPacerState,
   evaluateGhostPacer,
@@ -200,6 +204,35 @@ if (typeof TaskManager.defineTask === 'function') {
               coachCue: latestGhostState?.coachCue ?? null,
             }),
           });
+        }
+      }
+
+      // Update iOS Lock Screen & Dynamic Island Live Activity directly from background
+      if (lapIncremented || state.phase === 'finished') {
+        let totalDistM = 0;
+        for (let i = 1; i < gpsPath.length; i++) {
+          totalDistM += haversineDistance(gpsPath[i - 1], gpsPath[i]);
+        }
+        const distMiles = (totalDistM / 1609.34).toFixed(2);
+        const ghostLabel = latestGhostState
+          ? latestGhostState.isAhead
+            ? `⚡ -${Math.abs(Math.round(latestGhostState.splitDeltaSeconds))}s Ahead`
+            : `🐢 +${Math.abs(Math.round(latestGhostState.splitDeltaSeconds))}s Behind`
+          : undefined;
+        const livePayload = {
+          laps: state.count,
+          targetLaps: state.config.targetLaps,
+          mode: 'outdoor' as const,
+          isPaused: false,
+          isFinished: state.phase === 'finished',
+          timerStartMs: (sessionStartTs || Date.now()) + totalPausedMs,
+          ghostLabel,
+          metricLine: `${distMiles} mi`,
+        };
+        if (state.phase === 'finished') {
+          void endWorkoutLiveActivity(livePayload);
+        } else {
+          void updateWorkoutLiveActivity(livePayload);
         }
       }
 

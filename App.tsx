@@ -51,6 +51,23 @@ import {
 import { SocialCardData, shareWorkoutStory } from './src/services/shareService';
 import { FEATURE_FLAGS } from './src/config/features';
 import { maybeRequestStoreReview } from './src/services/storeReview';
+import {
+  connectAppleHealth,
+  disconnectAppleHealth,
+  isAppleHealthAutoSyncEnabled,
+  isAppleHealthConnected,
+  isWorkoutSyncedToAppleHealth,
+  setAppleHealthAutoSyncEnabled,
+  syncWorkoutToAppleHealth,
+} from './src/services/appleHealth';
+import {
+  endWorkoutLiveActivity,
+  isLiveActivityEnabled,
+  isLiveActivitySupported,
+  setLiveActivityEnabled,
+  startWorkoutLiveActivity,
+  updateWorkoutLiveActivity,
+} from './src/services/liveActivity';
 
 export const APP_VERSION = '1.0.2';
 const KEEP_AWAKE_TAG = 'lap-counter-session';
@@ -272,6 +289,11 @@ export default function App() {
   const [showStravaModal, setShowStravaModal] = useState(false);
   const [socialCardData, setSocialCardData] = useState<SocialCardData | null>(null);
   const [stravaSyncActive, setStravaSyncActive] = useState<boolean>(() => isStravaAutoSyncEnabled());
+  const [appleHealthConnected, setAppleHealthConnected] = useState<boolean>(() => isAppleHealthConnected());
+  const [appleHealthAutoSync, setAppleHealthAutoSync] = useState<boolean>(() => isAppleHealthAutoSyncEnabled());
+  const [appleHealthSyncTick, setAppleHealthSyncTick] = useState(0);
+  const [liveActivityOn, setLiveActivityOn] = useState<boolean>(() => isLiveActivityEnabled());
+  const liveActivityStartedRef = useRef(false);
   const [targetInput, setTargetInput] = useState(() => {
     const saved = getSettingSync('targetLaps', '');
     if (saved) return saved;
@@ -627,6 +649,21 @@ export default function App() {
 
         saveWorkout(item, gpsPath, lapSplits).then(async () => {
           reloadHistory();
+          // Auto-Sync to Apple Health (iOS Pro)
+          if (Platform.OS === 'ios' && isPremium && appleHealthConnected && appleHealthAutoSync) {
+            const distM =
+              mode === 'outdoor'
+                ? currentSessionDistanceMeters
+                : totalSteps * (estimatedStride || 0.75);
+            const healthRes = await syncWorkoutToAppleHealth({
+              workout: item,
+              calories: currentSessionCalories,
+              distanceMeters: distM,
+            });
+            if (healthRes.ok) {
+              setAppleHealthSyncTick((t) => t + 1);
+            }
+          }
           // Auto-Sync to Strava if enabled, feature active, and Pro active
           if (FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && isPremium && stravaSyncActive) {
             const stravaRes = await uploadWorkoutToStrava(item, gpsPath, isPremium);
@@ -637,7 +674,7 @@ export default function App() {
         });
       }
     }
-  }, [isFinished, sessionStartTs, sessionEndTs, mode, state, gpsPath, historyList, elapsedSeconds, recordMostLaps, recordLongestSession, recordFastestLap, lapTimes, lapSplits, isPremium, stravaSyncActive]);
+  }, [isFinished, sessionStartTs, sessionEndTs, mode, state, gpsPath, historyList, elapsedSeconds, recordMostLaps, recordLongestSession, recordFastestLap, lapTimes, lapSplits, isPremium, stravaSyncActive, appleHealthConnected, appleHealthAutoSync, currentSessionDistanceMeters, currentSessionCalories]);
 
   const onStart = async () => {
     saveSettingSync('userWeight', weightInput);
@@ -723,6 +760,114 @@ export default function App() {
         { text: 'Confirm', style: 'destructive', onPress: reset },
       ]
     );
+  };
+
+  // iOS Lock Screen & Dynamic Island Live Activity lifecycle
+  useEffect(() => {
+    if (!isLiveActivitySupported() || !liveActivityOn || isTesting) return;
+
+    const metricLine =
+      mode === 'outdoor'
+        ? `${currentSessionDistanceMiles.toFixed(2)} mi • ${currentSessionCalories} kcal`
+        : `${(state as DetectorState).steps || 0} steps • ${currentSessionCalories} kcal`;
+
+    const ghostLabel =
+      ghostState && selectedGhostMode !== 'none'
+        ? ghostState.isAhead
+          ? `⚡ -${Math.abs(Math.round(ghostState.splitDeltaSeconds))}s Ahead`
+          : `🐢 +${Math.abs(Math.round(ghostState.splitDeltaSeconds))}s Behind`
+        : undefined;
+
+    const timerStartMs = sessionStartTs
+      ? Date.now() - elapsedSeconds * 1000
+      : Date.now();
+
+    const payload = {
+      laps: state.count,
+      targetLaps: target,
+      mode,
+      isPaused,
+      isFinished,
+      timerStartMs,
+      ghostLabel,
+      metricLine,
+    };
+
+    if (isRunning) {
+      if (!liveActivityStartedRef.current) {
+        liveActivityStartedRef.current = true;
+        void startWorkoutLiveActivity(payload);
+      } else {
+        void updateWorkoutLiveActivity(payload);
+      }
+    } else if (isFinished && liveActivityStartedRef.current) {
+      liveActivityStartedRef.current = false;
+      void endWorkoutLiveActivity(payload);
+    } else if (isSetup && liveActivityStartedRef.current) {
+      liveActivityStartedRef.current = false;
+      void endWorkoutLiveActivity();
+    }
+  }, [
+    isRunning,
+    isFinished,
+    isSetup,
+    state.count,
+    target,
+    mode,
+    isPaused,
+    liveActivityOn,
+    isTesting,
+    ghostState,
+    selectedGhostMode,
+    currentSessionCalories,
+    currentSessionDistanceMiles,
+    sessionStartTs,
+  ]);
+
+  const handleSyncWorkoutToAppleHealth = async (workout: DBWorkout) => {
+    if (!isPremium) {
+      openPaywall('apple_health');
+      return;
+    }
+    const durSec = Math.max(1, Math.round((workout.endTime - workout.startTime) / 1000));
+    let distM = 0;
+    if (workout.mode === 'outdoor') {
+      const path = getWorkoutPath(workout.id);
+      for (let i = 1; i < path.length; i++) {
+        distM += haversineDistance(
+          { latitude: path[i - 1].latitude, longitude: path[i - 1].longitude, accuracy: path[i - 1].accuracy ?? 0 },
+          { latitude: path[i].latitude, longitude: path[i].longitude, accuracy: path[i].accuracy ?? 0 }
+        );
+      }
+    } else {
+      distM = workout.steps * (workout.strideLength > 0 ? workout.strideLength : 0.75);
+    }
+    const cals = estimateCalories({
+      mode: workout.mode,
+      steps: workout.steps,
+      durationSeconds: durSec,
+      weightLbs: parsedWeight,
+      strideLengthMeters: workout.strideLength,
+      gpsDistanceMeters: workout.mode === 'outdoor' ? distM : undefined,
+    });
+    const res = await syncWorkoutToAppleHealth({
+      workout,
+      calories: cals,
+      distanceMeters: distM,
+    });
+    if (res.ok) {
+      setAppleHealthConnected(isAppleHealthConnected());
+      setAppleHealthAutoSync(isAppleHealthAutoSyncEnabled());
+      setAppleHealthSyncTick((t) => t + 1);
+      Alert.alert(
+        '❤️ Saved to Apple Health',
+        res.alreadySynced
+          ? 'This workout is already synced to Apple Health.'
+          : 'Workout, distance, and active calories have been saved to Apple Health!'
+      );
+    } else {
+      Alert.alert('Apple Health', res.error || 'Unable to save workout to Apple Health.');
+    }
   };
 
   // Trigger alert once user completes all laps; on dismiss, politely ask for a
@@ -998,6 +1143,7 @@ export default function App() {
                   ghostState={ghostState}
                   ghostConfig={ghostConfig}
                   targetLapSeconds={targetLapSeconds}
+                  liveActivityActive={isLiveActivitySupported() && liveActivityOn}
                   onAdjustLap={(delta) => {
                     const res = adjustLap(delta, { isPremium });
                     if (!res.ok) {
@@ -1118,6 +1264,20 @@ export default function App() {
                       }
                     }
                   }}
+                  isSyncedToAppleHealth={
+                    sessionStartTs
+                      ? isWorkoutSyncedToAppleHealth(`workout_${sessionStartTs}`) && appleHealthSyncTick >= 0
+                      : false
+                  }
+                  onSyncAppleHealth={async () => {
+                    const workoutId = `workout_${sessionStartTs}`;
+                    const workout = historyList.find((w) => w.id === workoutId);
+                    if (workout) {
+                      await handleSyncWorkoutToAppleHealth(workout);
+                    } else if (!isPremium) {
+                      openPaywall('apple_health');
+                    }
+                  }}
                 />
               )}
 
@@ -1158,6 +1318,11 @@ export default function App() {
                       <View style={styles.workoutItemHeader}>
                         <Text style={styles.workoutItemDate}>{new Date(item.startTime).toLocaleDateString()} {new Date(item.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          {Platform.OS === 'ios' && isWorkoutSyncedToAppleHealth(item.id) && appleHealthSyncTick >= 0 && (
+                            <View style={styles.appleHealthSyncedBadge}>
+                              <Text style={styles.appleHealthSyncedBadgeText}>❤️ Health</Text>
+                            </View>
+                          )}
                           {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && isWorkoutSyncedToStrava(item.id) && (
                             <View style={styles.stravaSyncedBadge}>
                               <Text style={styles.stravaSyncedBadgeText}>🟠 Strava</Text>
@@ -1365,6 +1530,57 @@ export default function App() {
                 }
                 setShowStravaModal(true);
               }}
+              appleHealthConnected={appleHealthConnected}
+              appleHealthAutoSync={appleHealthAutoSync}
+              onConnectAppleHealth={async () => {
+                if (!isPremium) {
+                  openPaywall('apple_health');
+                  return;
+                }
+                if (appleHealthConnected) {
+                  Alert.alert(
+                    'Apple Health Connected',
+                    'Orbit is connected to Apple Health. Disconnect auto-sync?',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Disconnect',
+                        style: 'destructive',
+                        onPress: () => {
+                          disconnectAppleHealth();
+                          setAppleHealthConnected(false);
+                          setAppleHealthAutoSync(false);
+                        },
+                      },
+                    ]
+                  );
+                  return;
+                }
+                const res = await connectAppleHealth();
+                if (res.ok) {
+                  setAppleHealthConnected(true);
+                  setAppleHealthAutoSync(true);
+                  Alert.alert(
+                    '❤️ Apple Health Connected!',
+                    'Your completed Orbit workouts will now automatically sync to Apple Health and close your Fitness rings.'
+                  );
+                } else {
+                  Alert.alert('Apple Health', res.error || 'Could not connect to Apple Health.');
+                }
+              }}
+              onToggleAppleHealthAutoSync={(val) => {
+                if (!isPremium) {
+                  openPaywall('apple_health');
+                  return;
+                }
+                setAppleHealthAutoSync(val);
+                setAppleHealthAutoSyncEnabled(val);
+              }}
+              liveActivityEnabled={liveActivityOn}
+              onToggleLiveActivity={(val) => {
+                setLiveActivityOn(val);
+                setLiveActivityEnabled(val);
+              }}
             />
           )}
 
@@ -1484,9 +1700,9 @@ export default function App() {
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>📈</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Real Analytics, Full History & Exports</Text>
+                        <Text style={styles.benefitTitle}>Apple Health, Analytics & Exports</Text>
                         <Text style={styles.benefitItem}>
-                          Unlock session charts, Personal Bests, unlimited history, and per-lap CSV & GPX exports.
+                          Auto-sync to Apple Health rings, unlock session charts, full history, and per-lap CSV & GPX exports.
                         </Text>
                       </View>
                     </View>
@@ -1798,6 +2014,32 @@ export default function App() {
                     >
                       <Text style={styles.exportItemBtnText}>📲 Generate Social Story Card (Free)</Text>
                     </Pressable>
+
+                    {/* Apple Health 1-Tap Sync (iOS) */}
+                    {Platform.OS === 'ios' && (
+                      <Pressable
+                        onPress={async () => {
+                          if (!isPremium) {
+                            setSelectedWorkout(null);
+                            openPaywall('apple_health');
+                            return;
+                          }
+                          await handleSyncWorkoutToAppleHealth(selectedWorkout);
+                        }}
+                        style={[
+                          styles.appleHealthActionBtn,
+                          isWorkoutSyncedToAppleHealth(selectedWorkout.id) && styles.appleHealthActionBtnSynced,
+                        ]}
+                      >
+                        <Text style={styles.appleHealthActionBtnText}>
+                          {isWorkoutSyncedToAppleHealth(selectedWorkout.id)
+                            ? '✓ Saved to Apple Health'
+                            : isPremium
+                            ? '❤️ Save to Apple Health'
+                            : '👑 Sync to Apple Health (Pro)'}
+                        </Text>
+                      </Pressable>
+                    )}
 
                     {/* Strava 1-Tap Sync Button (Pro Gated) */}
                     {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && (
@@ -2244,6 +2486,7 @@ function RunningCard(props: {
   ghostState?: any;
   ghostConfig?: GhostPacerConfig;
   targetLapSeconds?: number;
+  liveActivityActive?: boolean;
   onAdjustLap?: (delta: 1 | -1) => void;
 }) {
   const walkAnim = useRef(new Animated.Value(0)).current;
@@ -2282,6 +2525,12 @@ function RunningCard(props: {
       <Text style={styles.modeBadge}>
         {props.mode === 'indoor' ? '🏠 Indoor' : '🌳 Outdoor'}
       </Text>
+      {props.liveActivityActive && (
+        <View style={styles.liveActivityPill}>
+          <View style={styles.liveActivityDot} />
+          <Text style={styles.liveActivityPillText}>Live on Lock Screen & Dynamic Island</Text>
+        </View>
+      )}
       <Text style={styles.cardTitle}>Target: {props.target} laps</Text>
 
       {/* Render Workout Map for Outdoors */}
@@ -2455,6 +2704,8 @@ function FinishedCard(props: {
   onTextShare: () => void;
   onShowSocialCard: () => void;
   onSyncStrava: () => void;
+  isSyncedToAppleHealth?: boolean;
+  onSyncAppleHealth?: () => void;
 }) {
   return (
     <View style={styles.card}>
@@ -2525,6 +2776,25 @@ function FinishedCard(props: {
           </>
         )}
       </View>
+
+      {/* Apple Health 1-Tap Sync (iOS) */}
+      {Platform.OS === 'ios' && props.onSyncAppleHealth && (
+        <Pressable
+          onPress={props.onSyncAppleHealth}
+          style={[
+            styles.appleHealthActionBtn,
+            props.isSyncedToAppleHealth && styles.appleHealthActionBtnSynced,
+          ]}
+        >
+          <Text style={styles.appleHealthActionBtnText}>
+            {props.isSyncedToAppleHealth
+              ? '✓ Saved to Apple Health Rings'
+              : props.isPremium
+              ? '❤️ Save to Apple Health'
+              : '👑 Save to Apple Health (Pro)'}
+          </Text>
+        </Pressable>
+      )}
 
       {/* Free Viral Social Story Card Generator */}
       <Pressable
@@ -2776,6 +3046,12 @@ function SettingsScreen(props: {
   stravaAutoSyncActive: boolean;
   onStravaAutoSyncToggle: (v: boolean) => void;
   onOpenStravaModal: () => void;
+  appleHealthConnected: boolean;
+  appleHealthAutoSync: boolean;
+  onConnectAppleHealth: () => void;
+  onToggleAppleHealthAutoSync: (v: boolean) => void;
+  liveActivityEnabled: boolean;
+  onToggleLiveActivity: (v: boolean) => void;
 }) {
   const appVersion = APP_VERSION;
   const subLabel = props.subTier === 'annual' ? '👑 Orbit Pro (Annual)'
@@ -2826,6 +3102,60 @@ function SettingsScreen(props: {
           <Text style={styles.infoLinkText}>ℹ️ How is calorie burn calculated?</Text>
         </Pressable>
       </View>
+
+      {/* APPLE HEALTH (iOS) */}
+      {Platform.OS === 'ios' && (
+        <View style={[styles.card, styles.appleHealthCard]}>
+          <View style={styles.appleHealthHeaderRow}>
+            <View style={styles.appleHealthIconBadge}>
+              <Text style={styles.appleHealthIconText}>❤️</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.settingsSectionTitle}>Apple Health</Text>
+                <View style={styles.proPillBadge}>
+                  <Text style={styles.proPillText}>PRO</Text>
+                </View>
+              </View>
+              <Text style={styles.settingsDescription}>
+                Close your Apple Fitness rings by syncing laps, distance, and active calories automatically.
+              </Text>
+            </View>
+          </View>
+
+          {props.appleHealthConnected && (
+            <View style={[styles.toggleRow, { marginTop: 10 }]}>
+              <Text style={styles.toggleLabel}>Auto-Sync Completed Workouts</Text>
+              <Switch
+                value={props.appleHealthAutoSync}
+                onValueChange={props.onToggleAppleHealthAutoSync}
+                trackColor={{ true: '#f43f5e', false: '#374151' }}
+              />
+            </View>
+          )}
+
+          <Pressable
+            onPress={props.onConnectAppleHealth}
+            style={[
+              styles.appleHealthConnectBtn,
+              props.appleHealthConnected && styles.appleHealthConnectBtnConnected,
+            ]}
+          >
+            <Text
+              style={[
+                styles.appleHealthConnectBtnText,
+                props.appleHealthConnected && styles.appleHealthConnectBtnTextConnected,
+              ]}
+            >
+              {props.appleHealthConnected
+                ? '✓ Apple Health Connected (Tap to Manage)'
+                : props.isPremium
+                ? '❤️ Connect Apple Health'
+                : '👑 Connect Apple Health (Orbit Pro)'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* CONNECTED APPS & STRAVA */}
       {FEATURE_FLAGS.ENABLE_STRAVA_INTEGRATION && (
@@ -2902,6 +3232,29 @@ function SettingsScreen(props: {
       {/* TRACKING OPTIONS */}
       <View style={styles.card}>
         <Text style={styles.settingsSectionTitle}>🎙️ Tracking Options</Text>
+        {Platform.OS === 'ios' && (
+          <View style={styles.liveActivitySettingBox}>
+            <View style={styles.toggleRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={styles.toggleLabel}>Lock Screen Live Activity</Text>
+                <Text style={styles.settingsDescription}>
+                  Show live laps, timer, and progress on your Lock Screen & Dynamic Island.
+                </Text>
+              </View>
+              <Switch
+                value={props.liveActivityEnabled}
+                onValueChange={props.onToggleLiveActivity}
+                trackColor={{ true: '#10b981', false: '#374151' }}
+              />
+            </View>
+            <View style={styles.dynamicIslandPreview}>
+              <Text style={styles.dynamicIslandIcon}>⚡</Text>
+              <Text style={styles.dynamicIslandTitle}>ORBIT</Text>
+              <View style={{ flex: 1 }} />
+              <Text style={styles.dynamicIslandLaps}>Lap 4 / 10</Text>
+            </View>
+          </View>
+        )}
         <View style={styles.toggleRow}>
           <Text style={styles.toggleLabel}>Announce Lap Cues (Voice Splits)</Text>
           <Pressable
@@ -3647,6 +4000,140 @@ const styles = StyleSheet.create({
     color: '#e2e8f0',
     fontSize: 13,
     fontWeight: '700',
+  },
+  liveActivityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.35)',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginBottom: 8,
+  },
+  liveActivityDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#10b981',
+  },
+  liveActivityPillText: {
+    color: '#6ee7b7',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  liveActivitySettingBox: {
+    marginBottom: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1f2937',
+  },
+  dynamicIslandPreview: {
+    marginTop: 8,
+    backgroundColor: '#020617',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dynamicIslandIcon: {
+    fontSize: 13,
+    color: '#10b981',
+  },
+  dynamicIslandTitle: {
+    color: '#10b981',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  dynamicIslandLaps: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  appleHealthCard: {
+    borderColor: 'rgba(244, 63, 94, 0.35)',
+    backgroundColor: 'rgba(17, 24, 39, 0.96)',
+  },
+  appleHealthHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  appleHealthIconBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 63, 94, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appleHealthIconText: {
+    fontSize: 22,
+  },
+  appleHealthConnectBtn: {
+    marginTop: 12,
+    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+    borderWidth: 1,
+    borderColor: '#f43f5e',
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  appleHealthConnectBtnConnected: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: '#10b981',
+  },
+  appleHealthConnectBtnText: {
+    color: '#fda4af',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  appleHealthConnectBtnTextConnected: {
+    color: '#6ee7b7',
+  },
+  appleHealthActionBtn: {
+    width: '100%',
+    marginTop: 10,
+    backgroundColor: '#e11d48',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  appleHealthActionBtnSynced: {
+    backgroundColor: 'rgba(16, 185, 129, 0.18)',
+    borderWidth: 1,
+    borderColor: '#10b981',
+  },
+  appleHealthActionBtnText: {
+    color: '#ffffff',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  appleHealthSyncedBadge: {
+    backgroundColor: 'rgba(244, 63, 94, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 63, 94, 0.45)',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  appleHealthSyncedBadgeText: {
+    color: '#fda4af',
+    fontSize: 10,
+    fontWeight: '800',
   },
   statusText: {
     color: '#a7f3d0',

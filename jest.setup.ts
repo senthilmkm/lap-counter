@@ -56,6 +56,61 @@ jest.mock('expo-store-review', () => ({
   storeUrl: jest.fn(() => null),
 }));
 
+// Mock @kingstinct/react-native-healthkit
+jest.mock('@kingstinct/react-native-healthkit', () => ({
+  isHealthDataAvailable: jest.fn(() => true),
+  isHealthDataAvailableAsync: jest.fn(async () => true),
+  requestAuthorization: jest.fn(async () => true),
+  saveWorkoutSample: jest.fn(async () => ({ uuid: 'mock-hk-workout-uuid' })),
+  WorkoutActivityType: {
+    running: 37,
+    walking: 52,
+  },
+}));
+
+// Mock expo-widgets (Live Activities)
+const mockLiveActivityInstances: any[] = [];
+jest.mock('expo-widgets', () => ({
+  createLiveActivity: jest.fn(() => ({
+    start: jest.fn((props: any) => {
+      const inst = {
+        getId: jest.fn(() => 'mock-live-activity-1'),
+        update: jest.fn(async () => undefined),
+        end: jest.fn(async () => {
+          const idx = mockLiveActivityInstances.indexOf(inst);
+          if (idx >= 0) mockLiveActivityInstances.splice(idx, 1);
+        }),
+        getPushToken: jest.fn(async () => null),
+        addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
+        __props: props,
+      };
+      mockLiveActivityInstances.push(inst);
+      return inst;
+    }),
+    getInstances: jest.fn(() => [...mockLiveActivityInstances]),
+  })),
+  __resetMockLiveActivities: () => {
+    mockLiveActivityInstances.length = 0;
+  },
+}));
+
+// Mock @expo/ui/swift-ui and modifiers for Jest
+jest.mock('@expo/ui/swift-ui', () => ({
+  HStack: 'HStack',
+  VStack: 'VStack',
+  Text: 'Text',
+  ProgressView: 'ProgressView',
+  Spacer: 'Spacer',
+}));
+
+jest.mock('@expo/ui/swift-ui/modifiers', () => ({
+  activityBackgroundTint: jest.fn((c: string) => ({ activityBackgroundTint: c })),
+  font: jest.fn((opts: any) => ({ font: opts })),
+  foregroundStyle: jest.fn((c: string) => ({ foregroundStyle: c })),
+  padding: jest.fn((opts: any) => ({ padding: opts })),
+  tint: jest.fn((c: string) => ({ tint: c })),
+}));
+
 // Mock expo-sqlite with in-memory key-value store for settings table
 const mockSettingsStore: Record<string, string> = {};
 jest.mock('expo-sqlite', () => ({

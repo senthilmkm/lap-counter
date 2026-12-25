@@ -13,6 +13,8 @@
     "test:coverage": "jest --coverage"
   },
   "dependencies": {
+    "@expo/ui": "~57.0.26",
+    "@kingstinct/react-native-healthkit": "^16.2.0",
     "expo": "~57.0.18",
     "expo-asset": "~57.0.22",
     "expo-audio": "~57.0.5",
@@ -31,10 +33,12 @@
     "expo-task-manager": "~57.0.14",
     "expo-updates": "~57.0.19",
     "expo-web-browser": "~57.0.2",
+    "expo-widgets": "~57.0.28",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "react-native-ble-plx": "^3.5.1",
     "react-native-maps": "1.27.2",
+    "react-native-nitro-modules": "^0.37.2",
     "react-native-purchases": "^10.4.0",
     "react-native-safe-area-context": "~5.7.0"
   },

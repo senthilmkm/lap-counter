@@ -98,7 +98,21 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "background": false,
+          "NSHealthShareUsageDescription": "Orbit reads your workout preferences to keep your Apple Health activity in sync.",
+          "NSHealthUpdateUsageDescription": "Orbit saves your completed lap workouts, distance, and calories burned to Apple Health so they count toward your Apple Fitness rings."
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "frequentUpdates": true
+        }
+      ]
     ],
     "extra": {
       "eas": {
