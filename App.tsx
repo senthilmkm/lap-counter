@@ -3430,10 +3430,21 @@ function OnboardingWizard(props: {
       visible={props.visible}
       onRequestClose={() => {}}
     >
-      <Pressable style={styles.onboardingOverlay} onPress={Keyboard.dismiss}>
-        <View style={styles.onboardingCard}>
-          {/* Step dots */}
-          <View style={styles.onboardingDots}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.flex}
+      >
+        <Pressable style={styles.onboardingOverlay} onPress={Keyboard.dismiss}>
+          <View style={styles.onboardingCard}>
+            <ScrollView
+              style={{ width: '100%' }}
+              contentContainerStyle={{ alignItems: 'center' }}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              bounces={false}
+            >
+              {/* Step dots */}
+              <View style={styles.onboardingDots}>
             {[0, 1, 2].map(i => (
               <View key={i} style={[styles.onboardingDot, step === i && styles.onboardingDotActive]} />
             ))}
@@ -3584,8 +3595,10 @@ function OnboardingWizard(props: {
               </Pressable>
             </View>
           )}
-        </View>
-      </Pressable>
+            </ScrollView>
+          </View>
+        </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -3686,7 +3699,8 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
   modalScroll: {
-    maxHeight: 350,
+    width: '100%',
+    flexShrink: 1,
     marginVertical: 8,
   },
   infoSection: {
@@ -3751,9 +3765,9 @@ const styles = StyleSheet.create({
   },
   flex: { flex: 1 },
   scroll: {
-    padding: 24,
-    gap: 20,
-    paddingBottom: 100, // Extra padding to scroll past floating bottom tabs
+    padding: 20,
+    gap: 18,
+    paddingBottom: 124, // Generous padding to scroll comfortably past floating bottom tabs on all iPhones
   },
   title: {
     color: '#f8fafc',
@@ -4387,9 +4401,10 @@ const styles = StyleSheet.create({
   onboardingCard: {
     backgroundColor: '#111827',
     borderRadius: 24,
-    padding: 28,
+    padding: 24,
     width: '100%',
     maxWidth: 480, // Prevent stretching on tablets
+    maxHeight: '88%', // Prevent overflow on small iPhones (SE / mini)
     borderWidth: 1,
     borderColor: '#1f2937',
     alignItems: 'center',
@@ -4557,12 +4572,12 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: isIPad ? 24 : 0,
     borderBottomRightRadius: isIPad ? 24 : 0,
     paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 14,
+    paddingTop: 18,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 18, // Clears iPhone Home Indicator on all models
     borderWidth: 1,
     borderColor: '#1f2937',
     borderBottomWidth: isIPad ? 1 : 0,
-    maxHeight: '92%',
+    maxHeight: '90%',
     width: isIPad ? 500 : '100%',
   },
   paywallScrollArea: {
@@ -4736,12 +4751,15 @@ const styles = StyleSheet.create({
   workoutItemHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
     marginBottom: 8,
   },
   workoutItemDate: {
     color: '#cbd5e1',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 13,
+    flexShrink: 1,
   },
   workoutItemMode: {
     color: '#94a3b8',
@@ -4865,12 +4883,14 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     borderBottomLeftRadius: isIPad ? 24 : 0,
     borderBottomRightRadius: isIPad ? 24 : 0,
-    padding: 24,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 24, // Clears iPhone Home Indicator on all models
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#1f2937',
     borderBottomWidth: isIPad ? 1 : 0,
-    maxHeight: '90%',
+    maxHeight: '88%',
     width: isIPad ? 500 : '100%',
   },
   modalEmoji: {
@@ -5071,7 +5091,7 @@ const styles = StyleSheet.create({
   modalRowButtons: {
     flexDirection: 'row',
     gap: 16,
-    marginTop: 14,
+    marginTop: 8,
     alignSelf: 'stretch',
   },
   modalRestoreBtn: {
@@ -5098,9 +5118,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 18,
+    marginTop: 8,
     gap: 8,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   modalFooterLinkText: {
     color: '#3b82f6',
@@ -5245,17 +5265,19 @@ const styles = StyleSheet.create({
   },
   ghostPickerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginTop: 8,
   },
   ghostOptionBtn: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '46%',
     backgroundColor: '#030712',
     borderWidth: 1,
     borderColor: '#374151',
     borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 4,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

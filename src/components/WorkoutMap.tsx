@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View, Pressable, Text, ActivityIndicator, Alert } from 'react-native';
+import { StyleSheet, View, Pressable, Text, ActivityIndicator, Alert, Dimensions } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_DEFAULT } from 'react-native-maps';
+
+const RESPONSIVE_MAP_HEIGHT = Math.min(
+  280,
+  Math.max(200, Math.round(Dimensions.get('window').height * 0.30))
+);
 
 export interface MapPoint {
   latitude: number;
@@ -252,7 +257,7 @@ export default function WorkoutMap({
 
 const styles = StyleSheet.create({
   container: {
-    height: 280,
+    height: RESPONSIVE_MAP_HEIGHT,
     width: '100%',
     borderRadius: 16,
     overflow: 'hidden',
