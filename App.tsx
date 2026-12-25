@@ -319,6 +319,14 @@ export default function App() {
 
   // Onboarding wizard (shown once on first install)
   const [showOnboarding, setShowOnboarding] = useState(() => getSettingSync('onboardingDone', 'false') === 'false');
+  const onboardingPaywallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (onboardingPaywallTimerRef.current) {
+        clearTimeout(onboardingPaywallTimerRef.current);
+      }
+    };
+  }, []);
 
   // 7-tap debug unlock for Settings tab
   const [settingsTapCount, setSettingsTapCount] = useState(0);
@@ -1684,11 +1692,17 @@ export default function App() {
               saveSettingSync('onboardingDone', 'true');
               setShowOnboarding(false);
 
-              // Present tailored dismissible trial offer right after onboarding for free users
+              // Present tailored dismissible trial offer right after onboarding for free users.
+              // Delay slightly so iOS finishes dismissing the Onboarding <Modal> before presenting Paywall <Modal>.
               if (!isPremium && pricingConfig.features.paywallEnabled) {
                 setPaywallTrigger('onboarding');
                 setSelectedPlan(pricingConfig.tiers.annual.enabled ? 'annual' : 'monthly');
-                setShowPaywall(true);
+                if (onboardingPaywallTimerRef.current) {
+                  clearTimeout(onboardingPaywallTimerRef.current);
+                }
+                onboardingPaywallTimerRef.current = setTimeout(() => {
+                  setShowPaywall(true);
+                }, 380);
               }
             }}
           />
@@ -3479,7 +3493,12 @@ function OnboardingWizard(props: {
   const [wUnit, setWUnit] = useState<'lbs' | 'kg'>('lbs');
 
   const handleComplete = () => {
-    props.onComplete(preferredMode, goal, weight || null, wUnit);
+    const trimmed = weight.trim();
+    props.onComplete(preferredMode, goal, trimmed || null, trimmed ? wUnit : null);
+  };
+
+  const handleSkipWeight = () => {
+    props.onComplete(preferredMode, goal, null, null);
   };
 
   return (
@@ -3605,6 +3624,9 @@ function OnboardingWizard(props: {
               <Pressable onPress={() => setStep(2)} style={styles.onboardingBtn}>
                 <Text style={styles.onboardingBtnText}>Continue →</Text>
               </Pressable>
+              <Pressable onPress={() => setStep(0)} style={styles.onboardingSkipBtn}>
+                <Text style={styles.onboardingSkipText}>← Back</Text>
+              </Pressable>
             </View>
           )}
 
@@ -3649,9 +3671,14 @@ function OnboardingWizard(props: {
               <Pressable onPress={handleComplete} style={styles.onboardingBtn}>
                 <Text style={styles.onboardingBtnText}>✨ Start Tracking</Text>
               </Pressable>
-              <Pressable onPress={handleComplete} style={styles.onboardingSkipBtn}>
-                <Text style={styles.onboardingSkipText}>Skip for now</Text>
-              </Pressable>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
+                <Pressable onPress={() => setStep(1)} style={styles.onboardingSkipBtn}>
+                  <Text style={styles.onboardingSkipText}>← Back</Text>
+                </Pressable>
+                <Pressable onPress={handleSkipWeight} style={styles.onboardingSkipBtn}>
+                  <Text style={styles.onboardingSkipText}>Skip for now</Text>
+                </Pressable>
+              </View>
             </View>
           )}
             </ScrollView>
