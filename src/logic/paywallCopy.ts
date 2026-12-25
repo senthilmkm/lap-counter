@@ -46,7 +46,7 @@ export function getPaywallCopy(
           badge: '👑 ORBIT PRO • 7 DAYS FREE',
           title: 'Unlock Unlimited Laps for Every Session',
           subtitle: `Lift the ${maxFreeLaps}-lap free cap and track 10, 25, or 50+ laps hands-free with zero commitment today.`,
-          dismissLabel: `Continue Free (${maxFreeLaps}-lap limit)`,
+          dismissLabel: `Continue Free (${maxFreeWorkouts} workouts, ${maxFreeLaps}-lap limit)`,
         };
       }
       if (goal === 'pace') {
@@ -54,7 +54,7 @@ export function getPaywallCopy(
           badge: '👑 ORBIT PRO • 7 DAYS FREE',
           title: 'Beat Your Best Lap with Ghost Pacer',
           subtitle: 'Race your Personal Best or Negative Splits with live pace feedback and audio cues.',
-          dismissLabel: `Continue Free (${maxFreeLaps}-lap limit)`,
+          dismissLabel: `Continue Free (${maxFreeWorkouts} workouts, ${maxFreeLaps}-lap limit)`,
         };
       }
       if (goal === 'analytics') {
@@ -62,14 +62,14 @@ export function getPaywallCopy(
           badge: '👑 ORBIT PRO • 7 DAYS FREE',
           title: 'Track Every Split, Trend & Personal Best',
           subtitle: 'Unlock real workout analytics, full session history, and GPX/CSV exports free for 7 days.',
-          dismissLabel: `Continue Free (${maxFreeLaps}-lap limit)`,
+          dismissLabel: `Continue Free (${maxFreeWorkouts} workouts, ${maxFreeLaps}-lap limit)`,
         };
       }
       return {
         badge: '👑 ORBIT PRO • 7 DAYS FREE',
         title: 'Train Smarter. Beat Your Best Lap.',
         subtitle: `Unlock unlimited laps, Ghost Pacer coaching, and real workout analytics — $0.00 due today.`,
-        dismissLabel: `Continue Free (${maxFreeLaps}-lap limit)`,
+        dismissLabel: `Continue Free (${maxFreeWorkouts} workouts, ${maxFreeLaps}-lap limit)`,
       };
 
     case 'lap_limit':

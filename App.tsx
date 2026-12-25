@@ -1037,6 +1037,17 @@ export default function App() {
     }
   };
 
+  const maxFreeWorkouts = pricingConfig.features.maxFreeWorkouts ?? 5;
+  const freeWorkoutsRemaining = useMemo(() => {
+    if (isPremium || maxFreeWorkouts <= 0) return maxFreeWorkouts;
+    const lifetimeDone = parseInt(getSettingSync('lifetime_completed_workouts', '0'), 10);
+    const effectiveCompleted = Math.max(
+      Number.isFinite(lifetimeDone) ? lifetimeDone : 0,
+      historyList.length
+    );
+    return Math.max(0, maxFreeWorkouts - effectiveCompleted);
+  }, [isPremium, maxFreeWorkouts, historyList.length, state.phase]);
+
   const paywallCopy = useMemo(
     () =>
       getPaywallCopy(paywallTrigger, {
@@ -1124,6 +1135,8 @@ export default function App() {
                   isPremium={isPremium}
                   onShowPaywall={() => openPaywall('ghost_pacer')}
                   maxFreeLaps={pricingConfig.features.maxFreeLaps}
+                  maxFreeWorkouts={maxFreeWorkouts}
+                  freeWorkoutsRemaining={freeWorkoutsRemaining}
                   ghostMode={selectedGhostMode}
                   onGhostModeChange={setSelectedGhostMode}
                   ghostTargetSec={targetLapSeconds}
@@ -1705,9 +1718,9 @@ export default function App() {
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>🏃</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Unlimited Laps &amp; Lap Adjustments</Text>
+                        <Text style={styles.benefitTitle}>Unlimited Workouts, Laps &amp; Edits</Text>
                         <Text style={styles.benefitItem}>
-                          Lift the {pricingConfig.features.maxFreeLaps}-lap cap indoors &amp; outdoors with unlimited +1 / −1 lap corrections.
+                          Lift the {maxFreeWorkouts}-workout &amp; {pricingConfig.features.maxFreeLaps}-lap free caps with unlimited +1 / −1 lap corrections.
                         </Text>
                       </View>
                     </View>
@@ -2255,6 +2268,8 @@ function SetupCard(props: {
   isPremium: boolean;
   onShowPaywall: () => void;
   maxFreeLaps: number;
+  maxFreeWorkouts: number;
+  freeWorkoutsRemaining: number;
   ghostMode: GhostMode;
   onGhostModeChange: (mode: GhostMode) => void;
   ghostTargetSec: number;
@@ -2331,7 +2346,11 @@ function SetupCard(props: {
           maxLength={4}
         />
         {!props.isPremium && (
-          <Text style={styles.clampedDisclaimer}>⚠️ Laps capped at {props.maxFreeLaps} on the free tier. Subscribe to count unlimited.</Text>
+          <Text style={styles.clampedDisclaimer}>
+            {props.freeWorkoutsRemaining > 0
+              ? `⚠️ Free tier: ${props.freeWorkoutsRemaining} of ${props.maxFreeWorkouts} workouts left (max ${props.maxFreeLaps} laps each). Subscribe for unlimited.`
+              : `⚠️ You’ve used all ${props.maxFreeWorkouts} free workouts. Subscribe to Orbit Pro for unlimited workouts & laps.`}
+          </Text>
         )}
       </View>
 
