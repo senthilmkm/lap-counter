@@ -1677,24 +1677,34 @@ export default function App() {
                   <Text style={styles.modalTitle}>{paywallCopy.title}</Text>
                   <Text style={styles.modalSubtitle}>{paywallCopy.subtitle}</Text>
 
-                  {/* 3 Scannable Core Benefits */}
+                  {/* 4 Crisp Core Pro Benefits (Updated for 1.0.2) */}
                   <View style={styles.benefitsList}>
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>🏃</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Unlimited Laps Indoors & Outdoors</Text>
+                        <Text style={styles.benefitTitle}>Unlimited Laps &amp; Lap Adjustments</Text>
                         <Text style={styles.benefitItem}>
-                          Lift the {pricingConfig.features.maxFreeLaps}-lap cap. Track 10, 25, or 50+ laps per session.
+                          Lift the {pricingConfig.features.maxFreeLaps}-lap cap indoors &amp; outdoors with unlimited +1 / −1 lap corrections.
                         </Text>
                       </View>
                     </View>
 
                     <View style={styles.benefitRow}>
-                      <Text style={styles.benefitIcon}>👻</Text>
+                      <Text style={styles.benefitIcon}>🎧</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>PR Ghost & Negative Split Pacer</Text>
+                        <Text style={styles.benefitTitle}>Ghost Pacer &amp; Locked-Screen Voice Splits</Text>
                         <Text style={styles.benefitItem}>
-                          Race your personal best or pace progressively faster with live split deltas and alerts.
+                          Race your PR or Negative Splits with live spoken cues over music—even with your screen locked.
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.benefitRow}>
+                      <Text style={styles.benefitIcon}>❤️</Text>
+                      <View style={styles.benefitTextCol}>
+                        <Text style={styles.benefitTitle}>Apple Health &amp; Fitness Ring Sync</Text>
+                        <Text style={styles.benefitItem}>
+                          Auto-sync completed workouts, distance, and active calories to close your Apple Fitness rings.
                         </Text>
                       </View>
                     </View>
@@ -1702,9 +1712,9 @@ export default function App() {
                     <View style={styles.benefitRow}>
                       <Text style={styles.benefitIcon}>📈</Text>
                       <View style={styles.benefitTextCol}>
-                        <Text style={styles.benefitTitle}>Apple Health, Analytics & Exports</Text>
+                        <Text style={styles.benefitTitle}>Real Analytics, Full History &amp; Exports</Text>
                         <Text style={styles.benefitItem}>
-                          Auto-sync to Apple Health rings, unlock session charts, full history, and per-lap CSV & GPX exports.
+                          Unlock pace trends, all-time Personal Bests, unlimited workout history, and per-lap CSV &amp; GPX exports.
                         </Text>
                       </View>
                     </View>
